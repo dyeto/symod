@@ -48,17 +48,20 @@
 - **UI:** React + Vite + TypeScript + Tailwind CSS + shadcn/ui (Radix), TanStack Table and TanStack Query, embedded with `go:embed`. Goal: polish on par with Langfuse or better (dark and light following the system, dense, fast).
 - **Layout:** `cmd/symod`, `internal/{ingest,store,api}`, `web/`.
 - **Distribution:** Docker image first (`docker run -p 8338:8338 -v symod-data:/data ghcr.io/dyeto/symod`). Later, maybe: GitHub release binaries, Homebrew, a `pip install symod` wrapper.
-- **Config:** environment variables only: `SYMOD_PORT` (default `8338`), `SYMOD_HOST` (default `127.0.0.1`; `0.0.0.0` in Docker), `SYMOD_DB` (default `./symod.db`; `/data/symod.db` in Docker).
+- **Config:** environment variables only: `SYMOD_PORT` (default `8338`), `SYMOD_HOST` (default `127.0.0.1`; `0.0.0.0` in Docker), `SYMOD_DB` (default `./symod.db`; `/data/symod.db` in Docker), `SYMOD_PRICES` (optional JSON file of model prices, merged over the built-in table).
 
 ## MVP (before v0.1)
 - In: OTLP/HTTP ingest (protobuf + JSON), OpenInference adapter, SQLite store (`SYMOD_DB`), size limits, trace list (polling, `service.name` filter), trace timeline, span detail.
-- Out: auth, search, cost, retention, GenAI adapter, CLI commands.
+- Out: auth, search, retention, GenAI adapter, CLI commands.
+- Added after the MVP: cost and a dashboard.
+  - Cost per span: the reported `llm.cost.total`, else tokens × the embedded price table (`internal/pricing`), with exact model-name matching. The cost is stored when the span arrives. Spans without a price are repriced at startup.
+  - Dashboard: `GET /api/stats?range=24h|7d|30d&tz=&service=`. It returns totals versus the previous window, a series in hourly or daily buckets aligned to the viewer's timezone, usage by model and by project, and the most expensive traces. A trace counts in the window it started in.
 - Ship: **local run first**: `make dev` (Go server + Vite dev server) and `make build` (one binary with the UI embedded). Dockerfile (multi-stage) built and run locally.
 - Later (after MVP): GitHub repo, CI, GHCR publishing, multi-arch images.
 - Test: fake OTLP JSON fixtures (OpenInference attributes, agent → LLM → tool → LLM, plus errors, large payloads and unknown attributes), used in Go tests and sent with `make seed` (curl to `/v1/traces`) for UI work. A real LangChain run once at the end to confirm the fixtures are realistic.
 
 ## Roadmap
-1. **v0.1:** MVP + cost + sessions.
+1. **v0.1:** MVP + cost and dashboard (done) + sessions.
 2. **v0.2:** OTel GenAI adapter, search, retention policy, optional basic auth, Postgres option.
 3. **v0.3:** experiments (datasets, run a prompt or model across a dataset, compare runs, scores and LLM-as-judge).
 4. Later: a thin native SDK (`symod.trace()`) for apps that don't use OTel.

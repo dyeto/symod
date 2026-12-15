@@ -11,7 +11,7 @@ import { ApiError, getTrace, type Span, type TraceSummary } from "@/lib/api";
 import { kindStyle } from "@/lib/kinds";
 import { useLiveInterval } from "@/lib/prefs";
 import { buildTree, flatten, type SpanNode } from "@/lib/tree";
-import { cn, formatAbsolute, formatDuration, formatTokens } from "@/lib/utils";
+import { cn, formatAbsolute, formatCost, formatDuration, formatTokens } from "@/lib/utils";
 
 export function TracePage() {
   const { id = "" } = useParams();
@@ -138,6 +138,11 @@ function Summary({ trace }: { trace: TraceSummary }) {
       label: "Tokens",
       value: trace.tokens_in || trace.tokens_out ? `${formatTokens(trace.tokens_in)} → ${formatTokens(trace.tokens_out)}` : "—",
       title: `${trace.tokens_in.toLocaleString()} in · ${trace.tokens_out.toLocaleString()} out`,
+    },
+    {
+      label: "Cost",
+      value: trace.cost ? `${formatCost(trace.cost)}${trace.unpriced ? "+" : ""}` : trace.unpriced ? "?" : "—",
+      title: trace.unpriced ? `${trace.unpriced} span(s) have no price for their model (add it with SYMOD_PRICES)` : undefined,
     },
     { label: "Model", value: trace.model ? <span className="font-mono text-[12px]">{trace.model}</span> : "—" },
     { label: "Project", value: trace.service },

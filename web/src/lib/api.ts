@@ -29,6 +29,9 @@ export interface TraceSummary {
   tokens_out: number;
   model: string;
   session_id: string;
+  /** USD; spans without a known price are left out and counted in unpriced. */
+  cost: number;
+  unpriced: number;
 }
 
 export interface ToolCall {
@@ -79,6 +82,9 @@ export interface Span {
   status_message?: string;
   tokens_in: number;
   tokens_out: number;
+  cache_read?: number;
+  cache_write?: number;
+  cost?: number;
   session_id?: string;
   payload: Payload;
 }
@@ -138,5 +144,64 @@ export function listTraces(p: ListParams): Promise<TraceList> {
 }
 
 export const getTrace = (id: string) => get<TraceDetail>(`/api/traces/${encodeURIComponent(id)}`);
+
+export type StatsRange = "24h" | "7d" | "30d";
+
+export interface StatsTotals {
+  traces: number;
+  errors: number;
+  llm_calls: number;
+  tokens_in: number;
+  tokens_out: number;
+  cache_read: number;
+  cost: number;
+  unpriced: number;
+  p50_ns: number;
+  p95_ns: number;
+}
+
+export interface StatsBucket {
+  t: number;
+  traces: number;
+  errors: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost: number;
+}
+
+export interface ModelStats {
+  model: string;
+  calls: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost: number;
+  unpriced: number;
+}
+
+export interface ServiceStats {
+  service: string;
+  traces: number;
+  errors: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost: number;
+}
+
+export interface Stats {
+  range: StatsRange;
+  bucket_ns: number;
+  totals: StatsTotals;
+  previous: StatsTotals;
+  series: StatsBucket[];
+  models: ModelStats[];
+  services: ServiceStats[];
+  top_traces: TraceSummary[];
+}
+
+export function getStats(range: StatsRange, service?: string): Promise<Stats> {
+  const q = new URLSearchParams({ range, tz: String(-new Date().getTimezoneOffset()) });
+  if (service) q.set("service", service);
+  return get(`/api/stats?${q}`);
+}
 
 export const listServices = () => get<{ services: Service[] }>("/api/services").then((r) => r.services);

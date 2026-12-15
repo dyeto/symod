@@ -24,6 +24,12 @@
   --kind-chain: #0ea5e9;
   --kind-retriever: #10b981;
   --kind-other: #a1a1aa;
+
+  /* Chart series (validated pair, see DESIGN.md): input / output tokens. */
+  --series-in: #257de0;
+  --series-out: #f47230;
+  --series-neutral: #a1a1aa;
+  --grid: #f0f0f2;
 }
 
 .dark {
@@ -38,6 +44,11 @@
   --accent-foreground: #042f2e;
   --danger: #f87171;
   --danger-soft: rgb(239 68 68 / 0.12);
+
+  --series-in: #338ced;
+  --series-out: #e76624;
+  --series-neutral: #52525b;
+  --grid: #222226;
 }
 
 @theme inline {
@@ -57,6 +68,9 @@
   --color-kind-chain: var(--kind-chain);
   --color-kind-retriever: var(--kind-retriever);
   --color-kind-other: var(--kind-other);
+  --color-series-in: var(--series-in);
+  --color-series-out: var(--series-out);
+  --color-series-neutral: var(--series-neutral);
 
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;

@@ -21,6 +21,7 @@ import (
 type env struct {
 	srv    *httptest.Server
 	writer *store.Writer
+	store  *store.Store
 }
 
 func setup(t *testing.T) *env {
@@ -36,7 +37,7 @@ func setup(t *testing.T) *env {
 	Register(mux, st, log)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(func() { srv.Close(); w.Close(); st.Close() })
-	return &env{srv, w}
+	return &env{srv, w, st}
 }
 
 func (e *env) post(t *testing.T, body []byte) {

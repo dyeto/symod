@@ -42,6 +42,12 @@ func applyOpenInference(sp *model.Span, attrs map[string]any) {
 	sp.Model = str(attrs["llm.model_name"])
 	sp.TokensIn = toInt(attrs["llm.token_count.prompt"])
 	sp.TokensOut = toInt(attrs["llm.token_count.completion"])
+	sp.CacheRead = toInt(attrs["llm.token_count.prompt_details.cache_read"])
+	sp.CacheWrite = toInt(attrs["llm.token_count.prompt_details.cache_write"])
+	if v, ok := attrs["llm.cost.total"]; ok {
+		c := toFloat(v)
+		sp.Cost = &c
+	}
 	sp.SessionID = str(attrs["session.id"])
 
 	p.MessagesIn = takeMessages(attrs, "llm.input_messages.")

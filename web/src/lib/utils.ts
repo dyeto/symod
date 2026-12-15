@@ -25,6 +25,14 @@ export function formatTokens(n: number): string {
   return `${(n / 1e6).toFixed(1)}M`;
 }
 
+/** Formats USD: $0, $0.0042, $0.42, $12.34, $1.2k. Small values keep two significant digits. */
+export function formatCost(usd: number): string {
+  if (usd === 0) return "$0";
+  if (usd < 0.01) return `$${usd.toPrecision(2)}`;
+  if (usd < 1000) return `$${usd.toFixed(2)}`;
+  return `$${new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(usd)}`;
+}
+
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;

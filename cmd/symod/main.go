@@ -16,6 +16,7 @@ import (
 
 	"github.com/dyeto/symod/internal/api"
 	"github.com/dyeto/symod/internal/ingest"
+	"github.com/dyeto/symod/internal/pricing"
 	"github.com/dyeto/symod/internal/store"
 	"github.com/dyeto/symod/web"
 )
@@ -36,12 +37,26 @@ func run(log *slog.Logger) error {
 	// Listen on localhost by default: there is no auth yet. Docker sets SYMOD_HOST=0.0.0.0.
 	host := env("SYMOD_HOST", "127.0.0.1")
 	dbPath := env("SYMOD_DB", "./symod.db")
+	if path := os.Getenv("SYMOD_PRICES"); path != "" {
+		n, err := pricing.LoadFile(path)
+		if err != nil {
+			return fmt.Errorf("SYMOD_PRICES: %w", err)
+		}
+		log.Info("loaded prices", "file", path, "models", n)
+	}
 
 	st, err := store.Open(dbPath)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	if n, err := st.Reprice(context.Background(), func(m string, in, out, cr, cw int64) (float64, bool) {
+		return pricing.Cost(m, pricing.Usage{Input: in, Output: out, CacheRead: cr, CacheWrite: cw})
+	}); err != nil {
+		return fmt.Errorf("reprice: %w", err)
+	} else if n > 0 {
+		log.Info("priced stored spans", "spans", n)
+	}
 	writer := store.NewWriter(st, log, 500*time.Millisecond, 1000)
 
 	mux := http.NewServeMux()

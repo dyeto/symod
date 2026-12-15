@@ -1,7 +1,7 @@
 import { AlertCircle } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Span, TraceSummary } from "@/lib/api";
-import { cn, formatAbsolute, formatDuration } from "@/lib/utils";
+import { cn, formatAbsolute, formatCost, formatDuration } from "@/lib/utils";
 import { CopyButton, KindBadge, TruncatedBadge } from "./bits";
 import { Documents, Messages, Section, TextOrJson, ToolCallView } from "./Content";
 import { JsonView } from "./JsonView";
@@ -45,8 +45,10 @@ export function SpanPanel({ span, trace, spans }: { span: Span; trace: TraceSumm
           {(span.tokens_in > 0 || span.tokens_out > 0) && (
             <Meta label="Tokens">
               {span.tokens_in.toLocaleString()} in · {span.tokens_out.toLocaleString()} out
+              {!!span.cache_read && <span className="text-muted"> ({span.cache_read.toLocaleString()} cached)</span>}
             </Meta>
           )}
+          {span.cost !== undefined && <Meta label="Cost">{formatCost(span.cost)}</Meta>}
           {span.service !== trace.service && <Meta label="Service">{span.service}</Meta>}
         </div>
         {span.status === "error" && (

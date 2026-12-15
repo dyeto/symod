@@ -2,7 +2,10 @@
 // with fresh trace IDs and timestamps moved to now, plus one generated trace
 // with a payload over the 1 MB limit. Dev tool only: not part of the binary.
 //
-//	go run ./scripts/seed [-url http://localhost:8338] [-n 1]
+//	go run ./scripts/seed [-url http://localhost:8338] [-n 1] [-spread 7d]
+//
+// With -spread, traces get random start times over that past window, and
+// varied models and token counts, so the dashboard has history to show.
 package main
 
 import (
@@ -12,6 +15,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	mrand "math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,7 +29,16 @@ func main() {
 	url := flag.String("url", "http://localhost:8338", "symod base URL")
 	n := flag.Int("n", 1, "how many times to send each fixture")
 	dir := flag.String("dir", "testdata/otlp", "fixture directory")
+	spread := flag.String("spread", "", "spread traces over this past window with varied usage, e.g. 24h, 7d")
 	flag.Parse()
+	var spreadDur time.Duration
+	if *spread != "" {
+		d, err := parseSpread(*spread)
+		if err != nil {
+			fail("bad -spread: %v", err)
+		}
+		spreadDur = d
+	}
 
 	files, _ := filepath.Glob(filepath.Join(*dir, "*.json"))
 	sort.Strings(files)
@@ -41,12 +54,57 @@ func main() {
 			}
 			// Spread traces over the last minutes so the list looks realistic.
 			ago := time.Duration((i*len(files)+j)*47) * time.Second
+			if spreadDur > 0 {
+				ago = time.Duration(mrand.Int64N(int64(spreadDur)))
+				raw = vary(raw)
+			}
 			post(*url, refresh(raw, time.Now().Add(-ago)), filepath.Base(f))
 			sent++
 		}
 	}
 	post(*url, largeTrace(), "generated large payload")
 	fmt.Printf("sent %d traces to %s\n", sent+1, *url)
+}
+
+func parseSpread(s string) (time.Duration, error) {
+	if d, ok := strings.CutSuffix(s, "d"); ok {
+		n, err := strconv.Atoi(d)
+		return time.Duration(n) * 24 * time.Hour, err
+	}
+	return time.ParseDuration(s)
+}
+
+var seedModels = []string{"claude-sonnet-4-5", "claude-sonnet-4-5", "claude-haiku-4-5", "claude-opus-4-5", "gpt-4o-mini", "my-local-llm"}
+
+// vary picks a random model for the trace and scales its token counts, so
+// seeded history is not one flat line. "my-local-llm" has no price on purpose.
+func vary(raw []byte) []byte {
+	var doc map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err != nil {
+		fail("%v", err)
+	}
+	m := seedModels[mrand.IntN(len(seedModels))]
+	scale := 0.3 + mrand.Float64()*3
+	walk(doc, func(k string, v any, parent map[string]any) {
+		if k != "value" {
+			return
+		}
+		val, ok := v.(map[string]any)
+		if !ok {
+			return
+		}
+		switch key, _ := parent["key"].(string); {
+		case key == "llm.model_name":
+			val["stringValue"] = m
+		case strings.HasPrefix(key, "llm.token_count."):
+			n, _ := strconv.ParseFloat(fmt.Sprint(val["intValue"]), 64)
+			val["intValue"] = strconv.Itoa(int(n * scale))
+		}
+	})
+	b, _ := json.Marshal(doc)
+	return b
 }
 
 // refresh gives every trace a new ID and moves all timestamps so the earliest
@@ -105,7 +163,9 @@ func walk(v any, fn func(k string, v any, parent map[string]any)) {
 
 func largeTrace() []byte {
 	now := time.Now()
-	attr := func(k, v string) map[string]any { return map[string]any{"key": k, "value": map[string]any{"stringValue": v}} }
+	attr := func(k, v string) map[string]any {
+		return map[string]any{"key": k, "value": map[string]any{"stringValue": v}}
+	}
 	big := strings.Repeat("This is a very long retrieved context paragraph. ", 32_000) // ~1.6 MB
 	doc := map[string]any{"resourceSpans": []any{map[string]any{
 		"resource": map[string]any{"attributes": []any{attr("service.name", "rag-app")}},

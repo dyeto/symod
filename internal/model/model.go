@@ -37,7 +37,13 @@ type Span struct {
 	StatusMessage string `json:"status_message,omitempty"`
 	TokensIn      int64  `json:"tokens_in"`
 	TokensOut     int64  `json:"tokens_out"`
-	SessionID     string `json:"session_id,omitempty"`
+	// CacheRead and CacheWrite are the part of TokensIn read from or written to the prompt cache.
+	CacheRead  int64 `json:"cache_read,omitempty"`
+	CacheWrite int64 `json:"cache_write,omitempty"`
+	// Cost is in USD: reported by the instrumentation, else computed from the
+	// price table. Nil when unknown (no tokens, or a model without a price).
+	Cost      *float64 `json:"cost,omitempty"`
+	SessionID string   `json:"session_id,omitempty"`
 
 	Payload Payload `json:"payload"`
 }

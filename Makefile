@@ -4,7 +4,7 @@
 PORT ?= 8338
 BIN  := bin/symod
 
-.PHONY: help dev dev-api dev-web build ui test seed docker docker-run clean
+.PHONY: help dev dev-api dev-web build ui test seed seed-history docker docker-run clean
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -37,6 +37,9 @@ test: web/dist/.keep ## Run Go tests and the UI type check
 
 seed: ## Send the test fixtures to a running symod
 	go run ./scripts/seed -url http://localhost:$(PORT)
+
+seed-history: ## Send a week of varied traces, for the dashboard
+	go run ./scripts/seed -url http://localhost:$(PORT) -n 80 -spread 7d
 
 docker: ## Build the Docker image (symod:dev)
 	docker build -t symod:dev .

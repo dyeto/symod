@@ -74,8 +74,28 @@ Environment variables only:
 | `SYMOD_PORT`  | `8338`                                       | Port for ingest, API and UI    |
 | `SYMOD_HOST`  | `127.0.0.1` (`0.0.0.0` in Docker)            | Interface to listen on         |
 | `SYMOD_DB`    | `./symod.db` (`/data/symod.db` in Docker)    | SQLite database file           |
+| `SYMOD_PRICES`| none                                         | JSON file of extra model prices |
 
 Limits: OTLP requests over 10 MB are rejected (HTTP 413). Inputs, outputs and message contents over 1 MB are truncated and marked as such in the UI.
+
+## Cost
+
+The dashboard and trace list show the cost of each LLM call in USD.
+
+- If the instrumentation reports a cost (`llm.cost.total`), Symod uses it.
+- Otherwise Symod computes it from the token counts (cache reads and writes included) and a built-in price table: [`internal/pricing/prices.json`](internal/pricing/prices.json).
+- Model names are matched exactly, after dropping provider prefixes and date or version suffixes (`anthropic/claude-sonnet-4-5-20250929` → `claude-sonnet-4-5`). There is no fuzzy matching, because `o3-pro` priced as `o3` would be ten times too low.
+- A model without a price is shown as "no price" and counted separately, never as $0.
+
+The built-in prices are a starting point. Check them against your provider's price page. To add or override models, write a file in the same format and point `SYMOD_PRICES` to it:
+
+```json
+{ "models": { "my-finetune": { "input": 0.5, "output": 1.5, "cache_read": 0.05 } } }
+```
+
+With Docker, mount the file: `-v $PWD/prices.json:/prices.json:ro -e SYMOD_PRICES=/prices.json`.
+
+Prices are in USD per million tokens. `cache_read` and `cache_write` default to `input`. A cost is fixed when its span arrives. On startup, Symod prices stored spans that had no price before, so adding a model and restarting fills in its past cost. Tiered prices (for example, above a context size) are not modeled.
 
 ## Security
 
@@ -89,6 +109,7 @@ symod sends no telemetry and makes no outbound connections.
 make dev     # Go server on :8338 + Vite dev server with live reload on :5173
 make test    # Go tests + UI type check
 make seed    # send fixtures (testdata/otlp) to a running symod
+make seed-history   # a week of varied traces, for the dashboard
 make help    # all targets
 ```
 

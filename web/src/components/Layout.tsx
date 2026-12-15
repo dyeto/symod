@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Boxes, FlaskConical, Database, Monitor, Moon, Sun, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Activity, Boxes, LayoutDashboard, FlaskConical, Database, Monitor, Moon, Sun, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
 import { listServices } from "@/lib/api";
@@ -28,7 +28,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
   const { search } = useLocation();
   // Keep the selected project when navigating.
   const service = new URLSearchParams(search).get("service");
-  const tracesHref = service ? `/traces?service=${encodeURIComponent(service)}` : "/traces";
+  const q = service ? `?service=${encodeURIComponent(service)}` : "";
   return (
     <aside
       className={cn(
@@ -41,7 +41,8 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
         {!collapsed && <span className="text-[15px] font-semibold tracking-tight">Symod</span>}
       </div>
       <nav className="flex flex-1 flex-col gap-0.5 p-2">
-        <NavItem to={tracesHref} icon={<Activity />} label="Traces" collapsed={collapsed} />
+        <NavItem to={`/dashboard${q}`} icon={<LayoutDashboard />} label="Dashboard" collapsed={collapsed} />
+        <NavItem to={`/traces${q}`} icon={<Activity />} label="Traces" collapsed={collapsed} />
         <NavItem icon={<Database />} label="Datasets" collapsed={collapsed} soon />
         <NavItem icon={<FlaskConical />} label="Experiments" collapsed={collapsed} soon />
       </nav>
@@ -181,11 +182,13 @@ function ProjectSelect() {
       options={options}
       icon={<Boxes className="size-3.5 text-muted" />}
       onChange={(v) => {
-        const next = new URLSearchParams(pathname === "/traces" ? params : undefined);
+        // Stay on the dashboard or the trace list; from a trace, go to the list.
+        const page = pathname === "/dashboard" ? "/dashboard" : "/traces";
+        const next = new URLSearchParams(pathname === page ? params : undefined);
         if (v === ALL) next.delete("service");
         else next.set("service", v);
         const q = next.toString();
-        navigate(`/traces${q ? `?${q}` : ""}`);
+        navigate(`${page}${q ? `?${q}` : ""}`);
       }}
     />
   );

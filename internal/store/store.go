@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS spans (
 	tokens_in      INTEGER NOT NULL DEFAULT 0,
 	tokens_out     INTEGER NOT NULL DEFAULT 0,
 	session_id     TEXT NOT NULL DEFAULT '',
+	cache_read     INTEGER NOT NULL DEFAULT 0,
+	cache_write    INTEGER NOT NULL DEFAULT 0,
+	cost           REAL,
 	PRIMARY KEY (trace_id, span_id)
 ) WITHOUT ROWID;
 
@@ -58,12 +61,39 @@ CREATE TABLE IF NOT EXISTS traces (
 	tokens_out     INTEGER NOT NULL,
 	model          TEXT NOT NULL,
 	session_id     TEXT NOT NULL,
-	ingested_at    INTEGER NOT NULL
+	ingested_at    INTEGER NOT NULL,
+	cost           REAL NOT NULL DEFAULT 0,
+	unpriced       INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS traces_start ON traces (start_ns DESC, trace_id);
 CREATE INDEX IF NOT EXISTS traces_service_start ON traces (service, start_ns DESC);
 `
+
+// migrations add columns that databases created by earlier versions lack.
+// CREATE TABLE above already has them for new databases.
+var migrations = []struct{ table, column, def string }{
+	{"spans", "cache_read", "INTEGER NOT NULL DEFAULT 0"},
+	{"spans", "cache_write", "INTEGER NOT NULL DEFAULT 0"},
+	{"spans", "cost", "REAL"},
+	{"traces", "cost", "REAL NOT NULL DEFAULT 0"},
+	{"traces", "unpriced", "INTEGER NOT NULL DEFAULT 0"},
+}
+
+func migrate(db *sql.DB) error {
+	for _, m := range migrations {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, m.table, m.column).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			if _, err := db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", m.table, m.column, m.def)); err != nil {
+				return fmt.Errorf("add %s.%s: %w", m.table, m.column, err)
+			}
+		}
+	}
+	return nil
+}
 
 // Store is the SQLite-backed span store.
 type Store struct {
@@ -89,6 +119,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
 	return &Store{db: db}, nil
 }
 
@@ -109,8 +143,8 @@ func (s *Store) Insert(ctx context.Context, spans []model.Span, nowNs int64) err
 
 	spanStmt, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO spans
 		(trace_id, span_id, parent_id, name, kind, service, model, start_ns, end_ns,
-		 status, status_message, tokens_in, tokens_out, session_id)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		 status, status_message, tokens_in, tokens_out, session_id, cache_read, cache_write, cost)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -125,7 +159,7 @@ func (s *Store) Insert(ctx context.Context, spans []model.Span, nowNs int64) err
 	for _, sp := range spans {
 		if _, err := spanStmt.ExecContext(ctx, sp.TraceID, sp.SpanID, sp.ParentID, sp.Name, sp.Kind,
 			sp.Service, sp.Model, sp.StartNs, sp.EndNs, sp.Status, sp.StatusMessage,
-			sp.TokensIn, sp.TokensOut, sp.SessionID); err != nil {
+			sp.TokensIn, sp.TokensOut, sp.SessionID, sp.CacheRead, sp.CacheWrite, sp.Cost); err != nil {
 			return fmt.Errorf("insert span: %w", err)
 		}
 		data, err := json.Marshal(sp.Payload)
@@ -152,7 +186,7 @@ func (s *Store) Insert(ctx context.Context, spans []model.Span, nowNs int64) err
 func refreshTrace(ctx context.Context, tx *sql.Tx, traceID string, nowNs int64) error {
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO traces (trace_id, name, service, root_kind, start_ns, end_ns, status, span_count,
-			llm_count, tool_count, tokens_in, tokens_out, model, session_id, ingested_at)
+			llm_count, tool_count, tokens_in, tokens_out, model, session_id, ingested_at, cost, unpriced)
 		SELECT
 			s.trace_id,
 			root.name, root.service, root.kind,
@@ -166,7 +200,9 @@ func refreshTrace(ctx context.Context, tx *sql.Tx, traceID string, nowNs int64) 
 			          ORDER BY start_ns LIMIT 1), ''),
 			COALESCE((SELECT session_id FROM spans WHERE trace_id = s.trace_id AND session_id != ''
 			          ORDER BY start_ns LIMIT 1), ''),
-			COALESCE((SELECT ingested_at FROM traces WHERE trace_id = s.trace_id), ?2)
+			COALESCE((SELECT ingested_at FROM traces WHERE trace_id = s.trace_id), ?2),
+			COALESCE(SUM(s.cost), 0),
+			SUM(s.tokens_in + s.tokens_out > 0 AND s.cost IS NULL)
 		FROM spans s,
 			(SELECT name, service, kind FROM spans r
 			 WHERE r.trace_id = ?1
@@ -181,7 +217,8 @@ func refreshTrace(ctx context.Context, tx *sql.Tx, traceID string, nowNs int64) 
 			start_ns = excluded.start_ns, end_ns = excluded.end_ns, status = excluded.status,
 			span_count = excluded.span_count, llm_count = excluded.llm_count, tool_count = excluded.tool_count,
 			tokens_in = excluded.tokens_in, tokens_out = excluded.tokens_out,
-			model = excluded.model, session_id = excluded.session_id`,
+			model = excluded.model, session_id = excluded.session_id,
+			cost = excluded.cost, unpriced = excluded.unpriced`,
 		traceID, nowNs)
 	return err
 }
@@ -191,20 +228,23 @@ var ErrBadCursor = errors.New("bad cursor")
 
 // TraceSummary is one row of the trace list.
 type TraceSummary struct {
-	TraceID   string `json:"trace_id"`
-	Name      string `json:"name"`
-	Service   string `json:"service"`
-	RootKind  string `json:"root_kind"`
-	StartNs   int64  `json:"start_ns"`
-	EndNs     int64  `json:"end_ns"`
-	Status    string `json:"status"`
-	SpanCount int    `json:"span_count"`
-	LLMCount  int    `json:"llm_count"`
-	ToolCount int    `json:"tool_count"`
-	TokensIn  int64  `json:"tokens_in"`
-	TokensOut int64  `json:"tokens_out"`
-	Model     string `json:"model"`
-	SessionID string `json:"session_id"`
+	TraceID   string  `json:"trace_id"`
+	Name      string  `json:"name"`
+	Service   string  `json:"service"`
+	RootKind  string  `json:"root_kind"`
+	StartNs   int64   `json:"start_ns"`
+	EndNs     int64   `json:"end_ns"`
+	Status    string  `json:"status"`
+	SpanCount int     `json:"span_count"`
+	LLMCount  int     `json:"llm_count"`
+	ToolCount int     `json:"tool_count"`
+	TokensIn  int64   `json:"tokens_in"`
+	TokensOut int64   `json:"tokens_out"`
+	Model     string  `json:"model"`
+	SessionID string  `json:"session_id"`
+	Cost      float64 `json:"cost"`
+	// Unpriced counts spans with tokens but no known price.
+	Unpriced int `json:"unpriced"`
 }
 
 // ListFilter selects traces for the list.
@@ -239,7 +279,7 @@ func (s *Store) ListTraces(ctx context.Context, f ListFilter) ([]TraceSummary, s
 		args = append(args, ns, ns, id)
 	}
 	q := `SELECT trace_id, name, service, root_kind, start_ns, end_ns, status, span_count,
-		llm_count, tool_count, tokens_in, tokens_out, model, session_id FROM traces`
+		llm_count, tool_count, tokens_in, tokens_out, model, session_id, cost, unpriced FROM traces`
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -256,7 +296,7 @@ func (s *Store) ListTraces(ctx context.Context, f ListFilter) ([]TraceSummary, s
 		var t TraceSummary
 		if err := rows.Scan(&t.TraceID, &t.Name, &t.Service, &t.RootKind, &t.StartNs, &t.EndNs,
 			&t.Status, &t.SpanCount, &t.LLMCount, &t.ToolCount, &t.TokensIn, &t.TokensOut,
-			&t.Model, &t.SessionID); err != nil {
+			&t.Model, &t.SessionID, &t.Cost, &t.Unpriced); err != nil {
 			return nil, "", err
 		}
 		out = append(out, t)
@@ -278,16 +318,16 @@ func (s *Store) ListTraces(ctx context.Context, f ListFilter) ([]TraceSummary, s
 func (s *Store) GetTrace(ctx context.Context, traceID string) (*TraceSummary, []model.Span, error) {
 	var t TraceSummary
 	err := s.db.QueryRowContext(ctx, `SELECT trace_id, name, service, root_kind, start_ns, end_ns,
-		status, span_count, llm_count, tool_count, tokens_in, tokens_out, model, session_id
+		status, span_count, llm_count, tool_count, tokens_in, tokens_out, model, session_id, cost, unpriced
 		FROM traces WHERE trace_id = ?`, traceID).Scan(&t.TraceID, &t.Name, &t.Service, &t.RootKind,
 		&t.StartNs, &t.EndNs, &t.Status, &t.SpanCount, &t.LLMCount, &t.ToolCount, &t.TokensIn,
-		&t.TokensOut, &t.Model, &t.SessionID)
+		&t.TokensOut, &t.Model, &t.SessionID, &t.Cost, &t.Unpriced)
 	if err != nil {
 		return nil, nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT s.trace_id, s.span_id, s.parent_id, s.name, s.kind,
 		s.service, s.model, s.start_ns, s.end_ns, s.status, s.status_message, s.tokens_in,
-		s.tokens_out, s.session_id, COALESCE(p.data, '{}')
+		s.tokens_out, s.session_id, s.cache_read, s.cache_write, s.cost, COALESCE(p.data, '{}')
 		FROM spans s LEFT JOIN payloads p ON p.trace_id = s.trace_id AND p.span_id = s.span_id
 		WHERE s.trace_id = ? ORDER BY s.start_ns, s.span_id`, traceID)
 	if err != nil {
@@ -300,7 +340,7 @@ func (s *Store) GetTrace(ctx context.Context, traceID string) (*TraceSummary, []
 		var data string
 		if err := rows.Scan(&sp.TraceID, &sp.SpanID, &sp.ParentID, &sp.Name, &sp.Kind, &sp.Service,
 			&sp.Model, &sp.StartNs, &sp.EndNs, &sp.Status, &sp.StatusMessage, &sp.TokensIn,
-			&sp.TokensOut, &sp.SessionID, &data); err != nil {
+			&sp.TokensOut, &sp.SessionID, &sp.CacheRead, &sp.CacheWrite, &sp.Cost, &data); err != nil {
 			return nil, nil, err
 		}
 		if err := json.Unmarshal([]byte(data), &sp.Payload); err != nil {

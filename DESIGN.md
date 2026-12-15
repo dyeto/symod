@@ -40,7 +40,12 @@ Kinds are also shown with an icon and a label, never by color alone (colorblind-
 - Slow: latency text in amber above a threshold (later: configurable).
 
 ## Layout
-- **Left sidebar** (collapsible): Traces, later Datasets, Experiments, Settings.
+- **Left sidebar** (collapsible): Dashboard (home), Traces, later Datasets, Experiments, Settings.
+- **Dashboard:** a range picker (24 hours, 7 days, 30 days) next to the title, plus the project selector.
+  - KPI tiles: cost, tokens, traces, error rate, p50/p95 latency. Each shows the change against the previous window in neutral ink, because more cost or traffic is not good or bad by itself.
+  - Three stacked bar charts: cost, tokens (input/output) and traces (OK/errors). Each has a hover tooltip and a Table toggle.
+  - Tables: by model, by project, and the most expensive traces.
+  - Chart colors: cost is the accent; input tokens blue `#257de0` (dark `#338ced`); output tokens orange `#f47230` (dark `#e76624`), a pair validated for colorblind separation; OK traces zinc; errors danger red. The orange is under 3:1 on white, so every chart has a table view.
 - **Top bar:** project selector (`service.name`) and a live indicator (auto-refresh on/paused).
 - **Trace list:** a full-width table (time, name, duration, tokens, status, model). New traces appear at the top with a subtle highlight. Clicking a row opens the detail view.
 - **Sessions (v0.1):** traces of one conversation shown in order, as a chat-like thread.

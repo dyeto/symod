@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { listTraces, type TraceSummary } from "@/lib/api";
 import { useLiveInterval } from "@/lib/prefs";
-import { cn, formatAbsolute, formatDuration, formatRelative, formatTokens } from "@/lib/utils";
+import { cn, formatAbsolute, formatCost, formatDuration, formatRelative, formatTokens } from "@/lib/utils";
 
 const col = createColumnHelper<TraceSummary>();
 
@@ -124,6 +124,29 @@ export function TracesPage() {
           );
         },
         meta: { className: "w-28 text-right", align: "right" },
+      }),
+      col.display({
+        id: "cost",
+        header: "Cost",
+        cell: (c) => {
+          const t = c.row.original;
+          if (!t.cost && !t.unpriced) return <span className="text-muted">—</span>;
+          if (!t.cost)
+            return (
+              <Tooltip content="No price for this model. Add it with SYMOD_PRICES.">
+                <span className="text-muted">?</span>
+              </Tooltip>
+            );
+          return (
+            <Tooltip content={t.unpriced ? `${t.unpriced} span(s) without a price are not included` : undefined}>
+              <span className="tabular">
+                {formatCost(t.cost)}
+                {t.unpriced > 0 && <span className="text-muted">+</span>}
+              </span>
+            </Tooltip>
+          );
+        },
+        meta: { className: "w-24 text-right", align: "right" },
       }),
       col.accessor("model", {
         header: "Model",

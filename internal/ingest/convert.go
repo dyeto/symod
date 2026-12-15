@@ -9,6 +9,7 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
 	"github.com/dyeto/symod/internal/model"
+	"github.com/dyeto/symod/internal/pricing"
 )
 
 // MaxFieldBytes is the largest input, output or message content stored as is.
@@ -73,6 +74,12 @@ func convertSpan(s *tracepb.Span, service string) model.Span {
 
 	attrs := attrMap(s.GetAttributes())
 	applyOpenInference(&sp, attrs)
+	if sp.Cost == nil && sp.TokensIn+sp.TokensOut > 0 {
+		if c, ok := pricing.Cost(sp.Model, pricing.Usage{Input: sp.TokensIn, Output: sp.TokensOut,
+			CacheRead: sp.CacheRead, CacheWrite: sp.CacheWrite}); ok {
+			sp.Cost = &c
+		}
+	}
 	if len(attrs) > 0 {
 		sp.Payload.Attributes = attrs
 	}
