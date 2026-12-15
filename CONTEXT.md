@@ -9,7 +9,7 @@ Used in my own projects first, then released as open source.
 - Phoenix is light but uses the ELv2 license and is Python-centric.
 
 ## Decisions
-- **Name:** `symod` (brandable, deliberately not descriptive). The folder was renamed from `llexp`.
+- **Name:** Symod as the display name (UI, docs); lowercase `symod` for the binary, module, env vars and image. Brandable, deliberately not descriptive. The folder was renamed from `llexp`.
 - **Scope:** monitoring first, experiments later.
 - **Open source:** yes, Apache-2.0.
 - **Go module:** `github.com/dyeto/symod`.

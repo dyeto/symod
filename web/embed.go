@@ -12,7 +12,7 @@ import (
 //go:embed all:dist
 var dist embed.FS
 
-const notBuilt = `<!doctype html><meta charset="utf-8"><title>symod</title>
+const notBuilt = `<!doctype html><meta charset="utf-8"><title>Symod</title>
 <body style="font-family:system-ui;padding:2rem;background:#09090b;color:#fafafa">
 <h1>symod is running</h1>
 <p>The UI is not built into this binary. Run <code>make build</code>, or <code>make dev</code> and open

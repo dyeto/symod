@@ -42,7 +42,7 @@ export OTEL_SERVICE_NAME=my-agent`,
           <div>
             <h1 className="text-lg font-semibold">Waiting for your first trace</h1>
             <p className="text-[13px] text-muted">
-              symod receives OpenTelemetry traces on <code className="font-mono text-foreground">{origin}/v1/traces</code>. Traces show up here
+              Symod receives OpenTelemetry traces on <code className="font-mono text-foreground">{origin}/v1/traces</code>. Traces show up here
               live.
             </p>
           </div>

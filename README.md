@@ -1,4 +1,4 @@
-# symod
+# Symod
 
 Lightweight, self-hosted tracing for LLM apps and agents. One binary, one SQLite file, one port.
 

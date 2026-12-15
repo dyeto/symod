@@ -38,7 +38,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
     >
       <div className="flex h-12 items-center gap-2 border-b px-3">
         <Logo />
-        {!collapsed && <span className="text-[15px] font-semibold tracking-tight">symod</span>}
+        {!collapsed && <span className="text-[15px] font-semibold tracking-tight">Symod</span>}
       </div>
       <nav className="flex flex-1 flex-col gap-0.5 p-2">
         <NavItem to={tracesHref} icon={<Activity />} label="Traces" collapsed={collapsed} />
