@@ -2,27 +2,39 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
+	"text/tabwriter"
 	"time"
 
-	"github.com/dyeto/symod/internal/api"
-	"github.com/dyeto/symod/internal/ingest"
+	"golang.org/x/term"
+
+	"github.com/dyeto/symod/internal/auth"
 	"github.com/dyeto/symod/internal/pricing"
+	"github.com/dyeto/symod/internal/server"
 	"github.com/dyeto/symod/internal/store"
-	"github.com/dyeto/symod/web"
 )
 
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if len(os.Args) > 1 {
+		if err := command(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "symod:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(log); err != nil {
 		log.Error("symod stopped", "err", err)
 		os.Exit(1)
@@ -34,8 +46,12 @@ func run(log *slog.Logger) error {
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
 		return fmt.Errorf("invalid SYMOD_PORT %q", port)
 	}
-	// Listen on localhost by default: there is no auth yet. Docker sets SYMOD_HOST=0.0.0.0.
+	// Listen on localhost by default. Docker sets SYMOD_HOST=0.0.0.0.
 	host := env("SYMOD_HOST", "127.0.0.1")
+	authCfg, err := auth.ConfigFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	dbPath := env("SYMOD_DB", "./symod.db")
 	if path := os.Getenv("SYMOD_PRICES"); path != "" {
 		n, err := pricing.LoadFile(path)
@@ -59,16 +75,19 @@ func run(log *slog.Logger) error {
 	}
 	writer := store.NewWriter(st, log, 500*time.Millisecond, 1000)
 
-	mux := http.NewServeMux()
-	ingestHandler := cors(ingest.Handler(writer, log))
-	mux.Handle("POST /v1/traces", ingestHandler)
-	mux.Handle("OPTIONS /v1/traces", ingestHandler)
-	api.Register(mux, st, log)
-	mux.Handle("/", web.Handler())
+	authSvc := auth.New(st, authCfg, log)
+	if err := authSvc.Start(context.Background(), "http://localhost:"+port); err != nil {
+		return fmt.Errorf("auth: %w", err)
+	}
+	if authCfg.Enabled {
+		log.Info("authentication is on", "session_days", authCfg.SessionDays)
+	} else if !isLoopback(host) {
+		log.Warn("authentication is off and symod listens on " + host + ": anyone who can reach the port can read the traces. Set SYMOD_ENABLE_AUTH=true.")
+	}
 
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(host, port),
-		Handler:           mux,
+		Handler:           server.Handler(st, writer, authSvc, log),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -97,22 +116,167 @@ func run(log *slog.Logger) error {
 	return err
 }
 
-// cors lets browser-based OTLP exporters send traces. It is only applied to
-// ingest: the API has no auth, so it must not be readable from other origins.
-func cors(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if origin := r.Header.Get("Origin"); origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Encoding")
+// isLoopback reports whether host only accepts local connections.
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+const usage = `usage:
+  symod                                 run the server (configured with SYMOD_* environment variables)
+  symod user add <username> [-g]            create an account (every account is an admin)
+  symod user set-password <username> [-g]   change a password and log the account out everywhere
+  symod user list                           list the accounts
+  symod user delete <username>              delete an account (not the last one)
+
+The password is asked twice in a terminal (docker exec -it), or read from
+standard input otherwise (echo "$PW" | docker exec -i <container> symod user add alice).
+With -g (--generate), a random password is generated and printed once.`
+
+// command runs a subcommand.
+func command(args []string) error {
+	switch args[0] {
+	case "user":
+		return userCommand(args[1:])
+	case "-h", "--help", "help":
+		fmt.Println(usage)
+		return nil
+	default:
+		return fmt.Errorf("unknown command %q (try: symod help)", args[0])
+	}
+}
+
+func userCommand(args []string) error {
+	// -g / --generate, anywhere after the subcommand.
+	generate := false
+	rest := args[:0:0]
+	for _, a := range args {
+		if a == "-g" || a == "--generate" {
+			generate = true
+			continue
 		}
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
+		rest = append(rest, a)
+	}
+	args = rest
+	if len(args) == 0 || generate && args[0] != "add" && args[0] != "set-password" {
+		return errors.New(usage)
+	}
+	need := 2
+	if args[0] == "list" {
+		need = 1
+	}
+	if len(args) != need {
+		return errors.New(usage)
+	}
+	st, err := store.Open(env("SYMOD_DB", "./symod.db"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	switch args[0] {
+	case "add":
+		pw, err := password(generate)
+		if err != nil {
+			return err
 		}
-		next.ServeHTTP(w, r)
-	})
+		if err := auth.AddUser(ctx, st, args[1], pw); err != nil {
+			return err
+		}
+		fmt.Printf("Account %s created. They can change the password in Settings → Profile.\n", args[1])
+		printGenerated(generate, pw)
+	case "set-password":
+		pw, err := password(generate)
+		if err != nil {
+			return err
+		}
+		if err := auth.SetUserPassword(ctx, st, args[1], pw); err != nil {
+			return err
+		}
+		fmt.Printf("Password of %s changed. They are logged out everywhere.\n", args[1])
+		printGenerated(generate, pw)
+	case "delete":
+		if err := auth.DeleteUser(ctx, st, args[1]); err != nil {
+			return err
+		}
+		fmt.Printf("Account %s deleted. The API keys it created keep working.\n", args[1])
+	case "list":
+		users, err := st.ListUsers(ctx)
+		if err != nil {
+			return err
+		}
+		if len(users) == 0 {
+			fmt.Println("No accounts yet.")
+			return nil
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "USERNAME\tNAME\tCREATED")
+		for _, u := range users {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", u.Username, u.Name, time.Unix(0, u.CreatedAt).UTC().Format("2006-01-02 15:04 UTC"))
+		}
+		return w.Flush()
+	default:
+		return fmt.Errorf("unknown user command %q (try: symod help)", args[0])
+	}
+	return nil
+}
+
+// password generates one (-g) or reads it.
+func password(generate bool) (string, error) {
+	if generate {
+		return auth.GeneratePassword(), nil
+	}
+	return readPassword()
+}
+
+func printGenerated(generate bool, pw string) {
+	if generate {
+		fmt.Printf("Password: %s\nIt is not shown again.\n", pw)
+	}
+}
+
+// readPassword asks for a password twice, hidden, in a terminal; otherwise it
+// reads the first line of standard input.
+func readPassword() (string, error) {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		line, err := bufio.NewReader(io.LimitReader(os.Stdin, 4096)).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+		pw := strings.TrimRight(line, "\r\n")
+		if pw == "" {
+			return "", errors.New("no password: run in a terminal (docker exec -it) or pass it on standard input")
+		}
+		return pw, auth.ValidPassword(pw)
+	}
+	for {
+		fmt.Fprint(os.Stderr, "New password: ")
+		a, err := term.ReadPassword(fd)
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return "", err
+		}
+		if err := auth.ValidPassword(string(a)); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			continue
+		}
+		fmt.Fprint(os.Stderr, "Confirm: ")
+		b, err := term.ReadPassword(fd)
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return "", err
+		}
+		if string(a) != string(b) {
+			fmt.Fprintln(os.Stderr, "The passwords do not match. Try again.")
+			continue
+		}
+		return string(a), nil
+	}
 }
 
 func env(key, def string) string {

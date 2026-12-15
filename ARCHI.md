@@ -46,9 +46,9 @@
 - **SQLite:** `modernc.org/sqlite` (pure Go, no CGO), so cross-compiling stays easy.
 - **HTTP:** Go standard library `net/http` (no framework).
 - **UI:** React + Vite + TypeScript + Tailwind CSS + shadcn/ui (Radix), TanStack Table and TanStack Query, embedded with `go:embed`. Goal: polish on par with Langfuse or better (dark and light following the system, dense, fast).
-- **Layout:** `cmd/symod`, `internal/{ingest,store,api}`, `web/`.
+- **Layout:** `cmd/symod`, `internal/{ingest,store,api,auth,server}`, `web/`.
 - **Distribution:** Docker image first (`docker run -p 8338:8338 -v symod-data:/data ghcr.io/dyeto/symod`). Later, maybe: GitHub release binaries, Homebrew, a `pip install symod` wrapper.
-- **Config:** environment variables only: `SYMOD_PORT` (default `8338`), `SYMOD_HOST` (default `127.0.0.1`; `0.0.0.0` in Docker), `SYMOD_DB` (default `./symod.db`; `/data/symod.db` in Docker), `SYMOD_PRICES` (optional JSON file of model prices, merged over the built-in table).
+- **Config:** environment variables only: `SYMOD_PORT` (default `8338`), `SYMOD_HOST` (default `127.0.0.1`; `0.0.0.0` in Docker), `SYMOD_DB` (default `./symod.db`; `/data/symod.db` in Docker), `SYMOD_PRICES` (optional JSON file of model prices, merged over the built-in table), `SYMOD_ENABLE_AUTH` (default `false`), `SYMOD_SESSION_DAYS` (default `7`), `SYMOD_ADMIN_USER` + `SYMOD_ADMIN_PASSWORD`, `SYMOD_INGEST_KEY`.
 
 ## MVP (before v0.1)
 - In: OTLP/HTTP ingest (protobuf + JSON), OpenInference adapter, SQLite store (`SYMOD_DB`), size limits, trace list (polling, `service.name` filter), trace timeline, span detail.
@@ -63,17 +63,25 @@
 
 ## Roadmap
 1. **v0.1:** MVP + cost and dashboard + sessions (done).
-2. **v0.2:** OTel GenAI adapter, search, retention policy, optional basic auth, Postgres option.
+2. **v0.2:** authentication (done), OTel GenAI adapter, search, retention policy, Postgres option.
 3. **v0.3:** experiments (datasets, run a prompt or model across a dataset, compare runs, scores and LLM-as-judge).
 4. Later: a thin native SDK (`symod.trace()`) for apps that don't use OTel.
 
 ## Security & privacy
-- MVP has no auth: anyone who can reach the port can send traces and read prompts. symod listens on `127.0.0.1` by default, and the README warns to run it locally or behind a private network or proxy. Basic auth in v0.2.
+- Authentication (`internal/auth`), off by default, on with `SYMOD_ENABLE_AUTH=true`. Everything lives in SQLite, in the same binary:
+  - `users(id, username UNIQUE COLLATE NOCASE, name, password_hash, role, created_at, disabled)`: one admin account for now; `role` (`admin` | `viewer`) is there for more users later. Passwords: argon2id (19 MiB, 2 passes), at least 10 characters.
+  - `login_sessions(token_hash, user_id, created_at, expires_at)`: named so it is not confused with conversation sessions. The cookie `symod_session` holds a 32-byte random token; only its SHA-256 is stored. Sessions last `SYMOD_SESSION_DAYS` from login and are not extended. A password change logs out the user's other sessions.
+  - `api_keys(id, name, prefix, key_hash, created_by, created_at, last_used_at, revoked_at)`: ingest keys `smd_` + 64 hex characters, shown once, stored as SHA-256. `last_used_at` is written at most once a minute per key, off the request path.
+- First account: from `SYMOD_ADMIN_USER`/`SYMOD_ADMIN_PASSWORD` at startup, or else through `/setup` with a one-time token printed in the log.
+- One middleware (`auth.Wrap`, around the whole mux in `internal/server`) adds security headers (`nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`) and, with auth on: `/v1/*` needs an API key (`Authorization: Bearer` or `x-api-key`; CORS preflights pass); `/api/*` needs a login session, except `health`, `auth/status`, `auth/login` and `auth/setup`; state-changing `/api` calls must be `application/json` with a matching `Origin` (CSRF). The UI's static files stay public, so the login page can load.
+- Routes: `GET /api/auth/status`, `POST /api/auth/setup|login|logout|password`, `GET|PATCH /api/auth/me`, `GET|POST /api/keys`, `POST /api/keys/{id}/revoke`, `DELETE /api/keys/{id}` (revoked keys only).
+- Accounts: `symod user add|set-password|list|delete`, on the database in `SYMOD_DB` (the server need not run). Every account is an admin. The password is asked twice (hidden) in a terminal or read from standard input; `-g` generates one (12 characters, base58). Changing a password or deleting an account logs it out; the last account cannot be deleted; API keys outlive the account that created them.
+- Later: user management in the UI, roles, then SSO (OIDC).
 - CORS is enabled only on `/v1/traces` (browser exporters); the API is not readable from other origins.
 - No phone-home: symod sends no telemetry or data anywhere.
 
 ## Repo & release
-- `git init`, README (quick start + security warning), LICENSE (Apache-2.0).
+- `git init`, README (quick start + security), LICENSE (Apache-2.0).
 - Frontend package manager: npm.
 - Image: `ghcr.io/dyeto/symod`, multi-arch (amd64 + arm64).
 - CI (GitHub Actions): tests + build on push; publish the image on tags.

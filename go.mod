@@ -4,6 +4,8 @@ go 1.23.9
 
 require (
 	go.opentelemetry.io/proto/otlp v1.7.1
+	golang.org/x/crypto v0.40.0
+	golang.org/x/term v0.33.0
 	google.golang.org/protobuf v1.36.6
 	modernc.org/sqlite v1.38.2
 )

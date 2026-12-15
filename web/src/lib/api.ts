@@ -113,8 +113,16 @@ export class ApiError extends Error {
   }
 }
 
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(path);
+/** Fired when the API answers 401: the login session ended. */
+export const UNAUTHORIZED_EVENT = "symod:unauthorized";
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  // Every state-changing call sends JSON: the server refuses others (CSRF check).
+  const res = await fetch(path, {
+    method,
+    headers: method === "GET" ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   if (!res.ok) {
     let msg = res.statusText;
     try {
@@ -122,10 +130,14 @@ async function get<T>(path: string): Promise<T> {
     } catch {
       /* not JSON */
     }
+    if (res.status === 401 && !path.startsWith("/api/auth/")) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     throw new ApiError(res.status, msg);
   }
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
+
+const get = <T>(path: string) => request<T>("GET", path);
 
 export interface ListParams {
   service?: string;
@@ -247,3 +259,45 @@ export function getStats(range: StatsRange, service?: string): Promise<Stats> {
 }
 
 export const listServices = () => get<{ services: Service[] }>("/api/services").then((r) => r.services);
+
+export interface User {
+  id: number;
+  username: string;
+  /** Display name; empty means show the username. */
+  name: string;
+  role: "admin" | "viewer";
+  created_at: number;
+}
+
+export interface AuthStatus {
+  enabled: boolean;
+  setup_required: boolean;
+  user: User | null;
+}
+
+export const getAuthStatus = () => get<AuthStatus>("/api/auth/status");
+export const login = (username: string, password: string) => request<User>("POST", "/api/auth/login", { username, password });
+export const setupAdmin = (p: { token: string; username: string; name: string; password: string }) =>
+  request<User>("POST", "/api/auth/setup", p);
+export const logout = () => request<void>("POST", "/api/auth/logout", {});
+export const updateMe = (name: string) => request<User>("PATCH", "/api/auth/me", { name });
+export const changePassword = (current_password: string, new_password: string) =>
+  request<void>("POST", "/api/auth/password", { current_password, new_password });
+
+export interface ApiKey {
+  id: number;
+  name: string;
+  prefix: string;
+  created_at: number;
+  last_used_at: number | null;
+  revoked_at: number | null;
+}
+
+export const listApiKeys = () => get<{ keys: ApiKey[] }>("/api/keys").then((r) => r.keys);
+export const createApiKey = (name: string) => request<{ key: string; api_key: ApiKey }>("POST", "/api/keys", { name });
+export const revokeApiKey = (id: number) => request<void>("POST", `/api/keys/${id}/revoke`, {});
+/** Only a revoked key can be deleted. */
+export const deleteApiKey = (id: number) => request<void>("DELETE", `/api/keys/${id}`, {});
+
+/** Name to show for a user. */
+export const displayName = (u: User) => u.name || u.username;

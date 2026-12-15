@@ -19,7 +19,7 @@ Used in my own projects first, then released as open source.
 - **Ingest:** OTLP; OpenInference attributes first, OTel GenAI (`gen_ai.*`) second. No custom SDKs.
 - **Key UI:** a timeline built for agent and tool calls (LLM → tool → LLM), as polished as Langfuse or better.
 - **Design:** teal accent on a zinc base, Inter + JetBrains Mono (see DESIGN.md).
-- **Security:** no auth in MVP (README warning), basic auth in v0.2. No telemetry, ever.
+- **Security:** accounts in SQLite (no extra service), off by default and turned on with `SYMOD_ENABLE_AUTH=true`. The first account is created from a setup link with a token printed in the log; more accounts with the `symod user` commands, all admins for now (the `users` table has roles). Ingestion uses API keys (`smd_…`, stored hashed), separate from logins. User management in the UI and SSO later. No telemetry, ever.
 - **Release:** `ghcr.io/dyeto/symod`, amd64 + arm64, GitHub Actions, semver tags.
 - **MVP scope:** see ARCHI.md › MVP. Local run first; GitHub, CI and publishing later.
 
