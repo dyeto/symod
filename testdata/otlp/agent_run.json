@@ -1,0 +1,547 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "travel-agent"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "openinference.instrumentation.langchain",
+      "version": "0.1.0"
+     },
+     "spans": [
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "00000000000000a1",
+       "name": "AgentExecutor",
+       "kind": 1,
+       "startTimeUnixNano": "1765800000000000000",
+       "endTimeUnixNano": "1765800004200000000",
+       "attributes": [
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "AGENT"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "sess-paris-01"
+         }
+        },
+        {
+         "key": "input.value",
+         "value": {
+          "stringValue": "{\"input\": \"What's the weather in Paris tomorrow, and can you find me a hotel near the Louvre under 200 EUR?\"}"
+         }
+        },
+        {
+         "key": "input.mime_type",
+         "value": {
+          "stringValue": "application/json"
+         }
+        },
+        {
+         "key": "output.value",
+         "value": {
+          "stringValue": "Tomorrow in Paris: light rain, 7–12 °C. Two hotels near the Louvre under 200 EUR: Hôtel du Louvre Lite (185 EUR, 300 m) and Rivoli Rooms (160 EUR, 650 m)."
+         }
+        },
+        {
+         "key": "output.mime_type",
+         "value": {
+          "stringValue": "text/plain"
+         }
+        }
+       ],
+       "status": {
+        "code": 1
+       }
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "00000000000000a2",
+       "name": "ChatAnthropic",
+       "kind": 1,
+       "startTimeUnixNano": "1765800000020000000",
+       "endTimeUnixNano": "1765800001480000000",
+       "attributes": [
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "LLM"
+         }
+        },
+        {
+         "key": "llm.model_name",
+         "value": {
+          "stringValue": "claude-sonnet-4-5"
+         }
+        },
+        {
+         "key": "llm.provider",
+         "value": {
+          "stringValue": "anthropic"
+         }
+        },
+        {
+         "key": "llm.invocation_parameters",
+         "value": {
+          "stringValue": "{\"temperature\": 0.2, \"max_tokens\": 1024}"
+         }
+        },
+        {
+         "key": "llm.token_count.prompt",
+         "value": {
+          "intValue": "412"
+         }
+        },
+        {
+         "key": "llm.token_count.completion",
+         "value": {
+          "intValue": "61"
+         }
+        },
+        {
+         "key": "llm.token_count.total",
+         "value": {
+          "intValue": "473"
+         }
+        },
+        {
+         "key": "llm.input_messages.0.message.role",
+         "value": {
+          "stringValue": "system"
+         }
+        },
+        {
+         "key": "llm.input_messages.0.message.content",
+         "value": {
+          "stringValue": "You are a travel assistant. Use tools to answer."
+         }
+        },
+        {
+         "key": "llm.input_messages.1.message.role",
+         "value": {
+          "stringValue": "user"
+         }
+        },
+        {
+         "key": "llm.input_messages.1.message.content",
+         "value": {
+          "stringValue": "What's the weather in Paris tomorrow, and can you find me a hotel near the Louvre under 200 EUR?"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.role",
+         "value": {
+          "stringValue": "assistant"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.content",
+         "value": {
+          "stringValue": "Let me check the weather and search hotels."
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.tool_calls.0.tool_call.id",
+         "value": {
+          "stringValue": "call_w1"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.tool_calls.0.tool_call.function.name",
+         "value": {
+          "stringValue": "get_weather"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments",
+         "value": {
+          "stringValue": "{\"city\": \"Paris\", \"date\": \"tomorrow\"}"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.tool_calls.1.tool_call.id",
+         "value": {
+          "stringValue": "call_h1"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.tool_calls.1.tool_call.function.name",
+         "value": {
+          "stringValue": "search_hotels"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.tool_calls.1.tool_call.function.arguments",
+         "value": {
+          "stringValue": "{\"near\": \"Louvre\", \"max_price_eur\": 200}"
+         }
+        }
+       ],
+       "parentSpanId": "00000000000000a1",
+       "status": {
+        "code": 1
+       }
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "00000000000000a3",
+       "name": "get_weather",
+       "kind": 1,
+       "startTimeUnixNano": "1765800001500000000",
+       "endTimeUnixNano": "1765800001890000000",
+       "attributes": [
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "TOOL"
+         }
+        },
+        {
+         "key": "tool.name",
+         "value": {
+          "stringValue": "get_weather"
+         }
+        },
+        {
+         "key": "tool.description",
+         "value": {
+          "stringValue": "Get the weather forecast for a city."
+         }
+        },
+        {
+         "key": "tool.parameters",
+         "value": {
+          "stringValue": "{\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}, \"date\": {\"type\": \"string\"}}}"
+         }
+        },
+        {
+         "key": "input.value",
+         "value": {
+          "stringValue": "{\"city\": \"Paris\", \"date\": \"tomorrow\"}"
+         }
+        },
+        {
+         "key": "input.mime_type",
+         "value": {
+          "stringValue": "application/json"
+         }
+        },
+        {
+         "key": "output.value",
+         "value": {
+          "stringValue": "{\"city\": \"Paris\", \"forecast\": \"light rain\", \"high_c\": 12, \"low_c\": 7}"
+         }
+        },
+        {
+         "key": "output.mime_type",
+         "value": {
+          "stringValue": "application/json"
+         }
+        }
+       ],
+       "parentSpanId": "00000000000000a1",
+       "status": {
+        "code": 1
+       }
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "00000000000000a4",
+       "name": "search_hotels",
+       "kind": 1,
+       "startTimeUnixNano": "1765800001500000000",
+       "endTimeUnixNano": "1765800002700000000",
+       "attributes": [
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "TOOL"
+         }
+        },
+        {
+         "key": "tool.name",
+         "value": {
+          "stringValue": "search_hotels"
+         }
+        },
+        {
+         "key": "tool.description",
+         "value": {
+          "stringValue": "Search hotels near a place."
+         }
+        },
+        {
+         "key": "input.value",
+         "value": {
+          "stringValue": "{\"near\": \"Louvre\", \"max_price_eur\": 200}"
+         }
+        },
+        {
+         "key": "input.mime_type",
+         "value": {
+          "stringValue": "application/json"
+         }
+        },
+        {
+         "key": "output.value",
+         "value": {
+          "stringValue": "[{\"name\": \"Hôtel du Louvre Lite\", \"price_eur\": 185, \"distance_m\": 300}, {\"name\": \"Rivoli Rooms\", \"price_eur\": 160, \"distance_m\": 650}]"
+         }
+        },
+        {
+         "key": "output.mime_type",
+         "value": {
+          "stringValue": "application/json"
+         }
+        }
+       ],
+       "parentSpanId": "00000000000000a1",
+       "status": {
+        "code": 1
+       }
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "00000000000000a5",
+       "name": "hotel_index",
+       "kind": 1,
+       "startTimeUnixNano": "1765800001530000000",
+       "endTimeUnixNano": "1765800002100000000",
+       "attributes": [
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "RETRIEVER"
+         }
+        },
+        {
+         "key": "input.value",
+         "value": {
+          "stringValue": "hotels near Louvre under 200 EUR"
+         }
+        },
+        {
+         "key": "retrieval.documents.0.document.id",
+         "value": {
+          "stringValue": "h-1042"
+         }
+        },
+        {
+         "key": "retrieval.documents.0.document.content",
+         "value": {
+          "stringValue": "Hôtel du Louvre Lite — 185 EUR/night, 300 m from the Louvre."
+         }
+        },
+        {
+         "key": "retrieval.documents.0.document.score",
+         "value": {
+          "doubleValue": 0.91
+         }
+        },
+        {
+         "key": "retrieval.documents.1.document.id",
+         "value": {
+          "stringValue": "h-2210"
+         }
+        },
+        {
+         "key": "retrieval.documents.1.document.content",
+         "value": {
+          "stringValue": "Rivoli Rooms — 160 EUR/night, 650 m from the Louvre."
+         }
+        },
+        {
+         "key": "retrieval.documents.1.document.score",
+         "value": {
+          "doubleValue": 0.84
+         }
+        }
+       ],
+       "parentSpanId": "00000000000000a4",
+       "status": {
+        "code": 1
+       }
+      },
+      {
+       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+       "spanId": "00000000000000a6",
+       "name": "ChatAnthropic",
+       "kind": 1,
+       "startTimeUnixNano": "1765800002720000000",
+       "endTimeUnixNano": "1765800004180000000",
+       "attributes": [
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "LLM"
+         }
+        },
+        {
+         "key": "llm.model_name",
+         "value": {
+          "stringValue": "claude-sonnet-4-5"
+         }
+        },
+        {
+         "key": "llm.provider",
+         "value": {
+          "stringValue": "anthropic"
+         }
+        },
+        {
+         "key": "llm.token_count.prompt",
+         "value": {
+          "intValue": "655"
+         }
+        },
+        {
+         "key": "llm.token_count.completion",
+         "value": {
+          "intValue": "58"
+         }
+        },
+        {
+         "key": "llm.input_messages.0.message.role",
+         "value": {
+          "stringValue": "system"
+         }
+        },
+        {
+         "key": "llm.input_messages.0.message.content",
+         "value": {
+          "stringValue": "You are a travel assistant. Use tools to answer."
+         }
+        },
+        {
+         "key": "llm.input_messages.1.message.role",
+         "value": {
+          "stringValue": "user"
+         }
+        },
+        {
+         "key": "llm.input_messages.1.message.content",
+         "value": {
+          "stringValue": "What's the weather in Paris tomorrow, and can you find me a hotel near the Louvre under 200 EUR?"
+         }
+        },
+        {
+         "key": "llm.input_messages.2.message.role",
+         "value": {
+          "stringValue": "assistant"
+         }
+        },
+        {
+         "key": "llm.input_messages.2.message.content",
+         "value": {
+          "stringValue": "Let me check the weather and search hotels."
+         }
+        },
+        {
+         "key": "llm.input_messages.2.message.tool_calls.0.tool_call.id",
+         "value": {
+          "stringValue": "call_w1"
+         }
+        },
+        {
+         "key": "llm.input_messages.2.message.tool_calls.0.tool_call.function.name",
+         "value": {
+          "stringValue": "get_weather"
+         }
+        },
+        {
+         "key": "llm.input_messages.2.message.tool_calls.0.tool_call.function.arguments",
+         "value": {
+          "stringValue": "{\"city\": \"Paris\", \"date\": \"tomorrow\"}"
+         }
+        },
+        {
+         "key": "llm.input_messages.2.message.tool_calls.1.tool_call.id",
+         "value": {
+          "stringValue": "call_h1"
+         }
+        },
+        {
+         "key": "llm.input_messages.2.message.tool_calls.1.tool_call.function.name",
+         "value": {
+          "stringValue": "search_hotels"
+         }
+        },
+        {
+         "key": "llm.input_messages.2.message.tool_calls.1.tool_call.function.arguments",
+         "value": {
+          "stringValue": "{\"near\": \"Louvre\", \"max_price_eur\": 200}"
+         }
+        },
+        {
+         "key": "llm.input_messages.3.message.role",
+         "value": {
+          "stringValue": "tool"
+         }
+        },
+        {
+         "key": "llm.input_messages.3.message.content",
+         "value": {
+          "stringValue": "{\"city\": \"Paris\", \"forecast\": \"light rain\", \"high_c\": 12, \"low_c\": 7}"
+         }
+        },
+        {
+         "key": "llm.input_messages.3.message.tool_call_id",
+         "value": {
+          "stringValue": "call_w1"
+         }
+        },
+        {
+         "key": "llm.input_messages.4.message.role",
+         "value": {
+          "stringValue": "tool"
+         }
+        },
+        {
+         "key": "llm.input_messages.4.message.content",
+         "value": {
+          "stringValue": "[{\"name\": \"Hôtel du Louvre Lite\", \"price_eur\": 185, \"distance_m\": 300}, {\"name\": \"Rivoli Rooms\", \"price_eur\": 160, \"distance_m\": 650}]"
+         }
+        },
+        {
+         "key": "llm.input_messages.4.message.tool_call_id",
+         "value": {
+          "stringValue": "call_h1"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.role",
+         "value": {
+          "stringValue": "assistant"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.content",
+         "value": {
+          "stringValue": "Tomorrow in Paris: light rain, 7–12 °C. Two hotels near the Louvre under 200 EUR: Hôtel du Louvre Lite (185 EUR, 300 m) and Rivoli Rooms (160 EUR, 650 m)."
+         }
+        }
+       ],
+       "parentSpanId": "00000000000000a1",
+       "status": {
+        "code": 1
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,215 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "travel-agent"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "openinference.instrumentation.langchain",
+      "version": "0.1.0"
+     },
+     "spans": [
+      {
+       "traceId": "5ce03a4688c45eb7b4df030e1f1f5847",
+       "spanId": "00000000000000b1",
+       "name": "AgentExecutor",
+       "kind": 1,
+       "startTimeUnixNano": "1765800000000000000",
+       "endTimeUnixNano": "1765800002300000000",
+       "attributes": [
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "AGENT"
+         }
+        },
+        {
+         "key": "session.id",
+         "value": {
+          "stringValue": "sess-paris-01"
+         }
+        },
+        {
+         "key": "input.value",
+         "value": {
+          "stringValue": "{\"input\": \"Book Rivoli Rooms for 2 nights from Friday.\"}"
+         }
+        },
+        {
+         "key": "input.mime_type",
+         "value": {
+          "stringValue": "application/json"
+         }
+        }
+       ],
+       "status": {
+        "code": 2,
+        "message": "PaymentGatewayError: card declined"
+       }
+      },
+      {
+       "traceId": "5ce03a4688c45eb7b4df030e1f1f5847",
+       "spanId": "00000000000000b2",
+       "name": "ChatAnthropic",
+       "kind": 1,
+       "startTimeUnixNano": "1765800000010000000",
+       "endTimeUnixNano": "1765800001200000000",
+       "attributes": [
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "LLM"
+         }
+        },
+        {
+         "key": "llm.model_name",
+         "value": {
+          "stringValue": "claude-sonnet-4-5"
+         }
+        },
+        {
+         "key": "llm.token_count.prompt",
+         "value": {
+          "intValue": "388"
+         }
+        },
+        {
+         "key": "llm.token_count.completion",
+         "value": {
+          "intValue": "42"
+         }
+        },
+        {
+         "key": "llm.input_messages.0.message.role",
+         "value": {
+          "stringValue": "system"
+         }
+        },
+        {
+         "key": "llm.input_messages.0.message.content",
+         "value": {
+          "stringValue": "You are a travel assistant. Use tools to answer."
+         }
+        },
+        {
+         "key": "llm.input_messages.1.message.role",
+         "value": {
+          "stringValue": "user"
+         }
+        },
+        {
+         "key": "llm.input_messages.1.message.content",
+         "value": {
+          "stringValue": "Book Rivoli Rooms for 2 nights from Friday."
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.role",
+         "value": {
+          "stringValue": "assistant"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.tool_calls.0.tool_call.id",
+         "value": {
+          "stringValue": "call_b1"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.tool_calls.0.tool_call.function.name",
+         "value": {
+          "stringValue": "book_hotel"
+         }
+        },
+        {
+         "key": "llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments",
+         "value": {
+          "stringValue": "{\"hotel\": \"Rivoli Rooms\", \"nights\": 2, \"check_in\": \"friday\"}"
+         }
+        }
+       ],
+       "parentSpanId": "00000000000000b1",
+       "status": {
+        "code": 1
+       }
+      },
+      {
+       "traceId": "5ce03a4688c45eb7b4df030e1f1f5847",
+       "spanId": "00000000000000b3",
+       "name": "book_hotel",
+       "kind": 1,
+       "startTimeUnixNano": "1765800001210000000",
+       "endTimeUnixNano": "1765800002290000000",
+       "attributes": [
+        {
+         "key": "openinference.span.kind",
+         "value": {
+          "stringValue": "TOOL"
+         }
+        },
+        {
+         "key": "tool.name",
+         "value": {
+          "stringValue": "book_hotel"
+         }
+        },
+        {
+         "key": "input.value",
+         "value": {
+          "stringValue": "{\"hotel\": \"Rivoli Rooms\", \"nights\": 2, \"check_in\": \"friday\"}"
+         }
+        },
+        {
+         "key": "input.mime_type",
+         "value": {
+          "stringValue": "application/json"
+         }
+        }
+       ],
+       "parentSpanId": "00000000000000b1",
+       "status": {
+        "code": 2,
+        "message": "PaymentGatewayError: card declined"
+       },
+       "events": [
+        {
+         "name": "exception",
+         "timeUnixNano": "1765800002280000000",
+         "attributes": [
+          {
+           "key": "exception.type",
+           "value": {
+            "stringValue": "PaymentGatewayError"
+           }
+          },
+          {
+           "key": "exception.message",
+           "value": {
+            "stringValue": "card declined"
+           }
+          },
+          {
+           "key": "exception.stacktrace",
+           "value": {
+            "stringValue": "Traceback (most recent call last):\n  File \"tools.py\", line 88, in book_hotel\n    gateway.charge(card, amount)\nPaymentGatewayError: card declined"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

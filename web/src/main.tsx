@@ -1,0 +1,40 @@
+import "./index.css";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { Layout } from "./components/Layout";
+import { TooltipProvider } from "./components/ui/tooltip";
+import { PrefsProvider } from "./lib/prefs";
+import { TracePage } from "./pages/TracePage";
+import { TracesPage } from "./pages/TracesPage";
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 2_000,
+      refetchOnWindowFocus: true,
+    },
+  },
+});
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <QueryClientProvider client={queryClient}>
+      <PrefsProvider>
+        <TooltipProvider delayDuration={300}>
+          <BrowserRouter>
+            <Routes>
+              <Route element={<Layout />}>
+                <Route index element={<Navigate to="/traces" replace />} />
+                <Route path="traces" element={<TracesPage />} />
+                <Route path="traces/:id" element={<TracePage />} />
+                <Route path="*" element={<Navigate to="/traces" replace />} />
+              </Route>
+            </Routes>
+          </BrowserRouter>
+        </TooltipProvider>
+      </PrefsProvider>
+    </QueryClientProvider>
+  </StrictMode>,
+);

@@ -1,0 +1,144 @@
+package ingest
+
+import (
+	"encoding/base64"
+	"encoding/hex"
+
+	coltrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+
+	"github.com/dyeto/symod/internal/model"
+)
+
+// MaxFieldBytes is the largest input, output or message content stored as is.
+const MaxFieldBytes = 1 << 20
+
+// Convert turns an OTLP export request into normalized spans.
+// Spans without a valid trace or span ID are skipped.
+func Convert(req *coltrace.ExportTraceServiceRequest) []model.Span {
+	var out []model.Span
+	for _, rs := range req.GetResourceSpans() {
+		resAttrs := attrMap(rs.GetResource().GetAttributes())
+		service, _ := resAttrs["service.name"].(string)
+		if service == "" {
+			service = "unknown_service"
+		}
+		for _, ss := range rs.GetScopeSpans() {
+			for _, s := range ss.GetSpans() {
+				if len(s.GetTraceId()) == 0 || len(s.GetSpanId()) == 0 {
+					continue
+				}
+				out = append(out, convertSpan(s, service))
+			}
+		}
+	}
+	return out
+}
+
+func convertSpan(s *tracepb.Span, service string) model.Span {
+	sp := model.Span{
+		TraceID: hex.EncodeToString(s.GetTraceId()),
+		SpanID:  hex.EncodeToString(s.GetSpanId()),
+		Name:    s.GetName(),
+		Kind:    model.KindSpan,
+		Service: service,
+		StartNs: int64(s.GetStartTimeUnixNano()),
+		EndNs:   int64(s.GetEndTimeUnixNano()),
+		Status:  model.StatusUnset,
+	}
+	if len(s.GetParentSpanId()) > 0 {
+		sp.ParentID = hex.EncodeToString(s.GetParentSpanId())
+	}
+	if sp.EndNs < sp.StartNs {
+		sp.EndNs = sp.StartNs
+	}
+	switch s.GetStatus().GetCode() {
+	case tracepb.Status_STATUS_CODE_OK:
+		sp.Status = model.StatusOK
+	case tracepb.Status_STATUS_CODE_ERROR:
+		sp.Status = model.StatusError
+	}
+	sp.StatusMessage = s.GetStatus().GetMessage()
+
+	for _, e := range s.GetEvents() {
+		ev := model.Event{Name: e.GetName(), TimeNs: int64(e.GetTimeUnixNano()), Attributes: attrMap(e.GetAttributes())}
+		if e.GetName() == "exception" && sp.StatusMessage == "" {
+			if msg, ok := ev.Attributes["exception.message"].(string); ok {
+				sp.StatusMessage = msg
+			}
+		}
+		sp.Payload.Events = append(sp.Payload.Events, ev)
+	}
+
+	attrs := attrMap(s.GetAttributes())
+	applyOpenInference(&sp, attrs)
+	if len(attrs) > 0 {
+		sp.Payload.Attributes = attrs
+	}
+	truncate(&sp.Payload)
+	return sp
+}
+
+func truncate(p *model.Payload) {
+	cut := func(field string, s *string) {
+		if len(*s) > MaxFieldBytes {
+			if p.Truncated == nil {
+				p.Truncated = map[string]int{}
+			}
+			p.Truncated[field] = len(*s)
+			*s = cutUTF8(*s, MaxFieldBytes)
+		}
+	}
+	cut("input", &p.Input)
+	cut("output", &p.Output)
+	for i := range p.MessagesIn {
+		cut("messages_in", &p.MessagesIn[i].Content)
+	}
+	for i := range p.MessagesOut {
+		cut("messages_out", &p.MessagesOut[i].Content)
+	}
+	for i := range p.Documents {
+		cut("documents", &p.Documents[i].Content)
+	}
+}
+
+// cutUTF8 cuts s to at most n bytes without splitting a UTF-8 character.
+func cutUTF8(s string, n int) string {
+	for n > 0 && n < len(s) && s[n]&0xC0 == 0x80 {
+		n--
+	}
+	return s[:n]
+}
+
+func attrMap(kvs []*commonpb.KeyValue) map[string]any {
+	m := make(map[string]any, len(kvs))
+	for _, kv := range kvs {
+		m[kv.GetKey()] = anyValue(kv.GetValue())
+	}
+	return m
+}
+
+func anyValue(v *commonpb.AnyValue) any {
+	switch x := v.GetValue().(type) {
+	case *commonpb.AnyValue_StringValue:
+		return x.StringValue
+	case *commonpb.AnyValue_BoolValue:
+		return x.BoolValue
+	case *commonpb.AnyValue_IntValue:
+		return x.IntValue
+	case *commonpb.AnyValue_DoubleValue:
+		return x.DoubleValue
+	case *commonpb.AnyValue_BytesValue:
+		return base64.StdEncoding.EncodeToString(x.BytesValue)
+	case *commonpb.AnyValue_ArrayValue:
+		arr := make([]any, 0, len(x.ArrayValue.GetValues()))
+		for _, e := range x.ArrayValue.GetValues() {
+			arr = append(arr, anyValue(e))
+		}
+		return arr
+	case *commonpb.AnyValue_KvlistValue:
+		return attrMap(x.KvlistValue.GetValues())
+	}
+	return nil
+}
