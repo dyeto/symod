@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS traces (
 
 CREATE INDEX IF NOT EXISTS traces_start ON traces (start_ns DESC, trace_id);
 CREATE INDEX IF NOT EXISTS traces_service_start ON traces (service, start_ns DESC);
+CREATE INDEX IF NOT EXISTS traces_session ON traces (session_id, start_ns) WHERE session_id != '';
 `
 
 // migrations add columns that databases created by earlier versions lack.

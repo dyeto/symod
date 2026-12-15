@@ -53,15 +53,16 @@
 ## MVP (before v0.1)
 - In: OTLP/HTTP ingest (protobuf + JSON), OpenInference adapter, SQLite store (`SYMOD_DB`), size limits, trace list (polling, `service.name` filter), trace timeline, span detail.
 - Out: auth, search, retention, GenAI adapter, CLI commands.
-- Added after the MVP: cost and a dashboard.
+- Added after the MVP: cost, a dashboard and sessions.
   - Cost per span: the reported `llm.cost.total`, else tokens × the embedded price table (`internal/pricing`), with exact model-name matching. The cost is stored when the span arrives. Spans without a price are repriced at startup.
   - Dashboard: `GET /api/stats?range=24h|7d|30d&tz=&service=`. It returns totals versus the previous window, a series in hourly or daily buckets aligned to the viewer's timezone, usage by model and by project, and the most expensive traces. A trace counts in the window it started in.
+  - Sessions: traces grouped by their `session.id`. `GET /api/sessions?service=&cursor=` lists them by last activity; `GET /api/sessions/{id}` returns the summary and up to 500 turns, oldest first. A turn's input is the last user message of its first LLM call, and its output the last text of its last LLM call, falling back to the root span's input and output.
 - Ship: **local run first**: `make dev` (Go server + Vite dev server) and `make build` (one binary with the UI embedded). Dockerfile (multi-stage) built and run locally.
 - Later (after MVP): GitHub repo, CI, GHCR publishing, multi-arch images.
 - Test: fake OTLP JSON fixtures (OpenInference attributes, agent → LLM → tool → LLM, plus errors, large payloads and unknown attributes), used in Go tests and sent with `make seed` (curl to `/v1/traces`) for UI work. A real LangChain run once at the end to confirm the fixtures are realistic.
 
 ## Roadmap
-1. **v0.1:** MVP + cost and dashboard (done) + sessions.
+1. **v0.1:** MVP + cost and dashboard + sessions (done).
 2. **v0.2:** OTel GenAI adapter, search, retention policy, optional basic auth, Postgres option.
 3. **v0.3:** experiments (datasets, run a prompt or model across a dataset, compare runs, scores and LLM-as-judge).
 4. Later: a thin native SDK (`symod.trace()`) for apps that don't use OTel.

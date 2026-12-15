@@ -145,6 +145,48 @@ export function listTraces(p: ListParams): Promise<TraceList> {
 
 export const getTrace = (id: string) => get<TraceDetail>(`/api/traces/${encodeURIComponent(id)}`);
 
+export interface SessionSummary {
+  session_id: string;
+  service: string;
+  traces: number;
+  errors: number;
+  start_ns: number;
+  end_ns: number;
+  /** Start of the latest trace. */
+  last_ns: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost: number;
+  unpriced: number;
+}
+
+/** One trace of a session, with the user's message and the model's answer. */
+export interface Turn extends TraceSummary {
+  input: string;
+  output: string;
+  error?: string;
+}
+
+export interface SessionList {
+  sessions: SessionSummary[];
+  next_cursor: string;
+}
+
+export interface SessionDetail {
+  session: SessionSummary;
+  turns: Turn[];
+}
+
+export function listSessions(p: { service?: string; cursor?: string; limit?: number }): Promise<SessionList> {
+  const q = new URLSearchParams();
+  if (p.service) q.set("service", p.service);
+  if (p.cursor) q.set("cursor", p.cursor);
+  q.set("limit", String(p.limit ?? 50));
+  return get(`/api/sessions?${q}`);
+}
+
+export const getSession = (id: string) => get<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`);
+
 export type StatsRange = "24h" | "7d" | "30d";
 
 export interface StatsTotals {

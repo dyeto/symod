@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Boxes, LayoutDashboard, FlaskConical, Database, Monitor, Moon, Sun, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Activity, Boxes, LayoutDashboard, FlaskConical, MessagesSquare, Monitor, Moon, Sun, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
 import { listServices } from "@/lib/api";
@@ -43,8 +43,8 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
       <nav className="flex flex-1 flex-col gap-0.5 p-2">
         <NavItem to={`/dashboard${q}`} icon={<LayoutDashboard />} label="Dashboard" collapsed={collapsed} />
         <NavItem to={`/traces${q}`} icon={<Activity />} label="Traces" collapsed={collapsed} />
-        <NavItem icon={<Database />} label="Datasets" collapsed={collapsed} soon />
-        <NavItem icon={<FlaskConical />} label="Experiments" collapsed={collapsed} soon />
+        <NavItem to={`/sessions${q}`} icon={<MessagesSquare />} label="Sessions" collapsed={collapsed} />
+        <NavItem icon={<FlaskConical />} label="Evals" collapsed={collapsed} soon />
       </nav>
       <div className="flex flex-col gap-1 border-t p-2">
         <ThemeSwitch collapsed={collapsed} />
@@ -182,8 +182,8 @@ function ProjectSelect() {
       options={options}
       icon={<Boxes className="size-3.5 text-muted" />}
       onChange={(v) => {
-        // Stay on the dashboard or the trace list; from a trace, go to the list.
-        const page = pathname === "/dashboard" ? "/dashboard" : "/traces";
+        // Stay on the dashboard or a list; from a trace or a session, go to its list.
+        const page = pathname === "/dashboard" ? "/dashboard" : pathname.startsWith("/sessions") ? "/sessions" : "/traces";
         const next = new URLSearchParams(pathname === page ? params : undefined);
         if (v === ALL) next.delete("service");
         else next.set("service", v);

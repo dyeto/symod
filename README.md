@@ -65,6 +65,16 @@ export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
 
 Spans without OpenInference attributes are kept and shown as generic spans. `service.name` is used as the project.
 
+### Sessions
+
+Traces that carry the same `session.id` form a session: the Sessions page shows them in order, as a conversation, with each turn's question, answer, tokens and cost. Pass your conversation ID on every turn. With LangChain or LangGraph (`create_agent` included):
+
+```python
+agent.invoke({"messages": [...]}, config={"metadata": {"session_id": conversation_id}})
+```
+
+With OpenInference in any framework, wrap the call in `with using_session(conversation_id):` (from `openinference.instrumentation`). With plain OpenTelemetry, set the `session.id` attribute on the root span.
+
 ## Configuration
 
 Environment variables only:

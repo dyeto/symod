@@ -24,6 +24,8 @@ func Register(mux *http.ServeMux, s *store.Store, log *slog.Logger) {
 	mux.HandleFunc("GET /api/traces/{id}", h.getTrace)
 	mux.HandleFunc("GET /api/services", h.listServices)
 	mux.HandleFunc("GET /api/stats", h.stats)
+	mux.HandleFunc("GET /api/sessions", h.listSessions)
+	mux.HandleFunc("GET /api/sessions/{id}", h.getSession)
 }
 
 // statRanges are the dashboard windows and the width of one bar in each.
@@ -116,6 +118,41 @@ func (h *handlers) getTrace(w http.ResponseWriter, r *http.Request) {
 		Trace *store.TraceSummary `json:"trace"`
 		Spans []model.Span        `json:"spans"`
 	}{trace, spans})
+}
+
+func (h *handlers) listSessions(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	sessions, next, err := h.store.ListSessions(r.Context(), store.SessionFilter{
+		Service: q.Get("service"),
+		Limit:   limit,
+		Cursor:  q.Get("cursor"),
+	})
+	if errors.Is(err, store.ErrBadCursor) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions, "next_cursor": next})
+}
+
+func (h *handlers) getSession(w http.ResponseWriter, r *http.Request) {
+	session, turns, err := h.store.GetSession(r.Context(), r.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "session not found"})
+		return
+	}
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Session *store.SessionSummary `json:"session"`
+		Turns   []store.Turn          `json:"turns"`
+	}{session, turns})
 }
 
 func (h *handlers) listServices(w http.ResponseWriter, r *http.Request) {

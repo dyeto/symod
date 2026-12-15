@@ -7,6 +7,8 @@ import { Layout } from "./components/Layout";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { PrefsProvider } from "./lib/prefs";
 import { DashboardPage } from "./pages/DashboardPage";
+import { SessionPage } from "./pages/SessionPage";
+import { SessionsPage } from "./pages/SessionsPage";
 import { TracePage } from "./pages/TracePage";
 import { TracesPage } from "./pages/TracesPage";
 
@@ -31,6 +33,8 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="dashboard" element={<DashboardPage />} />
                 <Route path="traces" element={<TracesPage />} />
                 <Route path="traces/:id" element={<TracePage />} />
+                <Route path="sessions" element={<SessionsPage />} />
+                <Route path="sessions/:id" element={<SessionPage />} />
                 <Route path="*" element={<Navigate to="/dashboard" replace />} />
               </Route>
             </Routes>
