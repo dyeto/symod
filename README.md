@@ -33,8 +33,10 @@ make docker-run   # http://localhost:8338, data kept in the symod-data volume
 Or use the image CI publishes on every push to `main` (linux/amd64 and arm64):
 
 ```sh
-docker run --rm -p 8338:8338 -v symod-data:/data ghcr.io/dyeto/symod:latest
+docker run --rm -p 8338:8338 -v symod-data:/data -e SYMOD_ENABLE_AUTH=true ghcr.io/dyeto/symod:latest
 ```
+
+With `SYMOD_ENABLE_AUTH=true`, open the setup link from the log to create the admin account (see [Security](#security)). Leave it out only on a machine nobody else can reach.
 
 ## Send traces from your app
 
@@ -85,6 +87,10 @@ Environment variables only:
 | `SYMOD_HOST`  | `127.0.0.1` (`0.0.0.0` in Docker)            | Interface to listen on         |
 | `SYMOD_DB`    | `./symod.db` (`/data/symod.db` in Docker)    | SQLite database file           |
 | `SYMOD_PRICES`| none                                         | JSON file of extra model prices |
+| `SYMOD_ENABLE_AUTH` | `false`                                | `true` to require a login and API keys (see [Security](#security)) |
+| `SYMOD_SESSION_DAYS` | `7`                                    | Login session length in days |
+| `SYMOD_ADMIN_USER`, `SYMOD_ADMIN_PASSWORD` | none             | Create the admin account at startup, if none exists |
+| `SYMOD_INGEST_KEY` | none                                     | An API key from the environment, accepted on `/v1/traces` |
 
 Limits: OTLP requests over 10 MB are rejected (HTTP 413). Inputs, outputs and message contents over 1 MB are truncated and marked as such in the UI.
 
@@ -110,7 +116,46 @@ Prices are in USD per million tokens. `cache_read` and `cache_write` default to 
 
 ## Security
 
-**symod has no authentication yet.** Anyone who can reach its port can send traces and read every prompt and response. By default it only listens on `127.0.0.1`. Run it locally or on a private network, or put it behind an authenticating proxy. Do not expose it to the internet.
+Authentication is **off by default**, so local use needs no login. Without it, anyone who can reach the port can send traces and read every prompt and response. By default symod only listens on `127.0.0.1`; when it listens elsewhere (as in Docker) with auth off, it logs a warning at startup.
+
+### Turn authentication on
+
+Set `SYMOD_ENABLE_AUTH=true`. Then:
+
+- The UI and the API need a login. Sessions last `SYMOD_SESSION_DAYS` days (default 7) from login, then you log in again.
+- Apps need an **API key** to send traces.
+
+**First run.** With no account yet, symod prints a setup link in its log:
+
+```
+WARN no account yet: open this link to create the admin account url=http://localhost:8338/setup?token=…
+```
+
+Open it to create the admin account (with Docker: `docker logs <container>`). The token stops the first visitor of a public server from taking the account. For automated deploys, set `SYMOD_ADMIN_USER` and `SYMOD_ADMIN_PASSWORD` instead: the account is created at startup, and the variables are ignored once an account exists.
+
+**API keys.** Create one per app in **Settings → API keys**. A key is shown once, and only its hash is stored. It can only send traces: it does not open the UI or the API. Send it with your exporter:
+
+```sh
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20smd_…"
+```
+
+or, in Python, `OTLPSpanExporter(endpoint, headers={"Authorization": "Bearer smd_…"})`. symod also accepts the `x-api-key` header. To set a key without the UI, use `SYMOD_INGEST_KEY` (at least 20 characters); it works alongside the keys created in Settings.
+
+**Accounts** are managed on the server, with Docker through `docker exec` (every account is an admin):
+
+```
+docker exec -it <container> symod user add alice              # asks for the password twice
+docker exec <container> symod user add bob -g                 # -g: generates one and prints it once
+docker exec -it <container> symod user set-password alice     # also for a forgotten password; logs out everywhere
+docker exec <container> symod user list
+docker exec <container> symod user delete bob                 # not the last account; its API keys keep working
+```
+
+Without a terminal, the password is read from standard input: `echo "$PW" | docker exec -i <container> symod user add alice`.
+
+**Passwords** are hashed with argon2id and must have at least 10 characters. Session cookies are `HttpOnly` and `SameSite=Lax`, and `Secure` behind HTTPS (directly or through a proxy that sets `X-Forwarded-Proto`). State-changing API calls must be same-origin JSON.
+
+**Coming soon:** user management in the UI, and single sign-on (SSO).
 
 symod sends no telemetry and makes no outbound connections.
 

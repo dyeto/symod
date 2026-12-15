@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { Radio } from "lucide-react";
+import { Link } from "react-router";
+import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { CopyButton } from "./bits";
 
 /** Shown when no trace has arrived yet: a snippet to copy so the first trace arrives in a minute. */
 export function EmptyState() {
   const origin = window.location.origin;
+  const authOn = !!useAuth().data?.enabled;
   const snippets = {
     "Python · LangChain": {
       install: "pip install openinference-instrumentation-langchain opentelemetry-sdk opentelemetry-exporter-otlp-proto-http",
@@ -16,7 +19,8 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from openinference.instrumentation.langchain import LangChainInstrumentor
 
 provider = TracerProvider(resource=Resource.create({"service.name": "my-agent"}))
-provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter("${origin}/v1/traces")))
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter("${origin}/v1/traces"${authOn ? `,
+    headers={"Authorization": "Bearer <your API key>"}` : ""})))
 LangChainInstrumentor().instrument(tracer_provider=provider)
 
 # ...then run your LangChain code as usual.`,
@@ -25,7 +29,8 @@ LangChainInstrumentor().instrument(tracer_provider=provider)
       install: "",
       code: `export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=${origin}/v1/traces
 export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
-export OTEL_SERVICE_NAME=my-agent`,
+export OTEL_SERVICE_NAME=my-agent${authOn ? `
+export OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<your API key>` : ""}`,
     },
   };
   type Tab = keyof typeof snippets;
@@ -65,6 +70,15 @@ export OTEL_SERVICE_NAME=my-agent`,
           {s.install && <Code text={s.install} prompt />}
           <Code text={s.code} />
         </div>
+        {authOn && (
+          <p className="mt-4 text-[13px]">
+            Authentication is on: create a key in{" "}
+            <Link to="/settings" className="font-medium text-accent hover:underline">
+              Settings → API keys
+            </Link>{" "}
+            and put it in place of <code className="font-mono">&lt;your API key&gt;</code>.
+          </p>
+        )}
         <p className="mt-4 text-[12px] text-muted">
           Supports OpenInference instrumentors (LangChain, LlamaIndex, OpenAI, Anthropic, LiteLLM…). Spans from other instrumentors are kept and
           shown as generic spans.

@@ -40,7 +40,7 @@ Kinds are also shown with an icon and a label, never by color alone (colorblind-
 - Slow: latency text in amber above a threshold (later: configurable).
 
 ## Layout
-- **Left sidebar** (collapsible): Dashboard (home), Traces, Sessions, Evals (shown as "soon"), later Settings.
+- **Left sidebar** (collapsible): three zones. Top: logo, name and the collapse button (shortcut `[`); collapsed, only the logo shows and turns into the expand button on hover. Middle: Dashboard (home), Traces, Sessions, Evals (shown as "soon"). Bottom: Settings (a direct link), then, with auth on, the user: avatar, display name with the username below in grey (as is, it may be an e-mail), and the log out button on the right. Collapsed: the Settings icon, the avatar (name in a tooltip) and the log out icon, stacked.
 - **Dashboard:** a range picker (24 hours, 7 days, 30 days) next to the title, plus the project selector.
   - KPI tiles: cost, tokens, traces, error rate, p50/p95 latency. Each shows the change against the previous window in neutral ink, because more cost or traffic is not good or bad by itself.
   - Three stacked bar charts: cost, tokens (input/output) and traces (OK/errors). Each has a hover tooltip and a Table toggle.
@@ -53,6 +53,8 @@ Kinds are also shown with an icon and a label, never by color alone (colorblind-
   - Left: the **timeline**, a tree with waterfall bars (indent = nesting, bar = duration, color = kind).
   - Right: the **span panel**, with tabs Input, Output, Attributes. Chat messages render as bubbles, tool calls as `name(args) → result`, and JSON is collapsible. Truncated payloads show a "truncated" badge with the original size.
 - URLs are shareable (`/traces/:id?span=:spanId`).
+- **Login and setup** (auth on): a centered card on the surface color, with the logo above. Login: username, password, and a hint to run `symod user set-password`. Setup (`/setup`): the setup token (filled in from the `?token=` link, or typed or pasted by hand, a pasted link works too), username (default `admin`), optional display name, password and confirmation. Errors show in a red box above the button.
+- **Settings:** a side menu (a row of tabs on narrow screens), each section on its own URL under a title and description. Profile and API keys exist only with auth on; Preferences always (with auth off, it is the only section, with a note on how to turn auth on). Profile (`/settings/profile`): one narrow column with the display name and Save, the username (read-only), then Change password (current, new, confirm) below a separator. API keys (`/settings/api-keys`): the table of keys (name, prefix, created, last used) in a bordered box with Revoke, which asks for confirmation inline; revoked keys stay listed, greyed out with a "Revoked" badge, and can then be deleted (Delete, confirmed inline). "Create key" (top right) opens a dialog: a name, then the key shown once with a copy button and a warning, and how to use it: a Python (LangChain) tab (the `.env` line and the setup code, `service.name` set to the key name) and an "Any OTel SDK" tab (the `OTEL_EXPORTER_OTLP_*` variables), each with a copy button. Preferences (`/settings/preferences`): the theme as three cards (System, Light, Dark), saved in the browser.
 
 ## Components
 shadcn/ui (Radix) themed with the tokens above: Table, Tabs, Badge, Tooltip, Resizable panels, Command palette (`⌘K`), Sheet. Icons: lucide-react.
