@@ -130,7 +130,8 @@ export function TracesPage() {
         header: "Cost",
         cell: (c) => {
           const t = c.row.original;
-          if (!t.cost && !t.unpriced) return <span className="text-muted">—</span>;
+          if (!t.cost && !t.unpriced)
+            return t.tokens_in || t.tokens_out ? <span className="tabular">$0</span> : <span className="text-muted">—</span>;
           if (!t.cost)
             return (
               <Tooltip content="No price for this model. Add it with SYMOD_PRICES.">

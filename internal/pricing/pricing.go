@@ -106,12 +106,17 @@ func Normalize(model string) string {
 
 // Lookup returns the price of model by exact match on its normalized name.
 // There is no fuzzy matching: "o3-pro" priced as "o3" would be 10x off, so an
-// unknown model stays unpriced until it is added with SYMOD_PRICES.
+// unknown model stays unpriced until it is added with SYMOD_PRICES. The one
+// rule: a model ending in ":free" (OpenRouter's free variants) costs 0, unless
+// the table lists it.
 func Lookup(model string) (Price, bool) {
 	m := Normalize(model)
 	mu.RLock()
-	defer mu.RUnlock()
 	p, ok := prices[m]
+	mu.RUnlock()
+	if !ok && strings.HasSuffix(m, ":free") {
+		return Price{}, true
+	}
 	return p, ok
 }
 

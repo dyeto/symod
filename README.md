@@ -86,6 +86,7 @@ The dashboard and trace list show the cost of each LLM call in USD.
 - Otherwise Symod computes it from the token counts (cache reads and writes included) and a built-in price table: [`internal/pricing/prices.json`](internal/pricing/prices.json).
 - Model names are matched exactly, after dropping provider prefixes and date or version suffixes (`anthropic/claude-sonnet-4-5-20250929` → `claude-sonnet-4-5`). There is no fuzzy matching, because `o3-pro` priced as `o3` would be ten times too low.
 - A model without a price is shown as "no price" and counted separately, never as $0.
+- A model ending in `:free` (OpenRouter's free variants) costs $0.
 
 The built-in prices are a starting point. Check them against your provider's price page. To add or override models, write a file in the same format and point `SYMOD_PRICES` to it:
 

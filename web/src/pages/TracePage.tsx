@@ -141,7 +141,13 @@ function Summary({ trace }: { trace: TraceSummary }) {
     },
     {
       label: "Cost",
-      value: trace.cost ? `${formatCost(trace.cost)}${trace.unpriced ? "+" : ""}` : trace.unpriced ? "?" : "—",
+      value: trace.cost
+        ? `${formatCost(trace.cost)}${trace.unpriced ? "+" : ""}`
+        : trace.unpriced
+          ? "?"
+          : trace.tokens_in || trace.tokens_out
+            ? "$0"
+            : "—",
       title: trace.unpriced ? `${trace.unpriced} span(s) have no price for their model (add it with SYMOD_PRICES)` : undefined,
     },
     { label: "Model", value: trace.model ? <span className="font-mono text-[12px]">{trace.model}</span> : "—" },

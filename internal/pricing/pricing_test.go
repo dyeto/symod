@@ -41,6 +41,12 @@ func TestCost(t *testing.T) {
 	if _, ok := Cost("", Usage{Input: 10}); ok {
 		t.Fatal("empty model priced")
 	}
+	if c, ok := Cost("meta/muse-ember-1.1:free", Usage{Input: 1000, Output: 500}); !ok || c != 0 {
+		t.Fatalf(":free model: %v %v, want 0 true", c, ok)
+	}
+	if c, ok := Cost("mistral-small-latest", Usage{Input: 1_000_000, Output: 1_000_000}); !ok || math.Abs(c-0.75) > 1e-9 {
+		t.Fatalf("mistral-small-latest: %v %v, want 0.75", c, ok)
+	}
 }
 
 func TestLoadFile(t *testing.T) {
