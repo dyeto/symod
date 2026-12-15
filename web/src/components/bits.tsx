@@ -3,7 +3,7 @@ import { AlertCircle, Check, Copy, Scissors } from "lucide-react";
 import { useState } from "react";
 import type { Status } from "@/lib/api";
 import { kindStyle } from "@/lib/kinds";
-import { cn, formatBytes } from "@/lib/utils";
+import { cn, formatBytes, formatCost } from "@/lib/utils";
 import { Tooltip } from "./ui/tooltip";
 
 /** Kind shown as icon + label: color is never the only cue. */
@@ -87,5 +87,24 @@ export function TruncatedBadge({ size }: { size: number }) {
 export function Kbd({ children }: { children: string }) {
   return (
     <kbd className="rounded border bg-surface px-1 font-mono text-[10px] leading-4 text-muted">{children}</kbd>
+  );
+}
+
+/** Cost with the same conventions as the trace list: "?" no price, "+" partly priced, "$0" free. */
+export function CostText({ cost, unpriced, hasTokens }: { cost: number; unpriced: number; hasTokens: boolean }) {
+  if (!cost && !unpriced) return hasTokens ? <span className="tabular">$0</span> : <span className="text-muted">—</span>;
+  if (!cost)
+    return (
+      <Tooltip content="No price for this model. Add it with SYMOD_PRICES.">
+        <span className="text-muted">?</span>
+      </Tooltip>
+    );
+  return (
+    <Tooltip content={unpriced ? `${unpriced} span(s) without a price are not included` : undefined}>
+      <span className="tabular">
+        {formatCost(cost)}
+        {unpriced > 0 && <span className="text-muted">+</span>}
+      </span>
+    </Tooltip>
   );
 }

@@ -27,7 +27,9 @@ export function TracePage() {
   });
 
   const service = params.get("service");
-  const backHref = (location.state as { from?: string } | null)?.from ?? (service ? `/traces?service=${encodeURIComponent(service)}` : "/traces");
+  const from = location.state as { from?: string; label?: string } | null;
+  const backHref = from?.from ?? (service ? `/traces?service=${encodeURIComponent(service)}` : "/traces");
+  const backLabel = from?.label ?? "Traces";
 
   const spans = query.data?.spans ?? [];
   const roots = useMemo(() => buildTree(spans), [spans]);
@@ -78,7 +80,7 @@ export function TracePage() {
       <TopBar>
         <Link to={backHref} className="inline-flex items-center gap-1.5 text-muted hover:text-foreground">
           <ArrowLeft className="size-3.5" />
-          Traces
+          {backLabel}
         </Link>
         <ChevronRight className="size-3.5 text-muted/60" />
         {trace ? (
@@ -141,7 +143,13 @@ function Summary({ trace }: { trace: TraceSummary }) {
     },
     {
       label: "Cost",
-      value: trace.cost ? `${formatCost(trace.cost)}${trace.unpriced ? "+" : ""}` : trace.unpriced ? "?" : "—",
+      value: trace.cost
+        ? `${formatCost(trace.cost)}${trace.unpriced ? "+" : ""}`
+        : trace.unpriced
+          ? "?"
+          : trace.tokens_in || trace.tokens_out
+            ? "$0"
+            : "—",
       title: trace.unpriced ? `${trace.unpriced} span(s) have no price for their model (add it with SYMOD_PRICES)` : undefined,
     },
     { label: "Model", value: trace.model ? <span className="font-mono text-[12px]">{trace.model}</span> : "—" },
@@ -162,10 +170,15 @@ function Summary({ trace }: { trace: TraceSummary }) {
         </span>
       ))}
       {trace.session_id && (
-        <span className="inline-flex items-center gap-1.5">
-          <MessagesSquare className="size-3.5 text-muted" />
-          <span className="font-mono">{trace.session_id}</span>
-        </span>
+        <Tooltip content="Open the session">
+          <Link
+            to={`/sessions/${encodeURIComponent(trace.session_id)}`}
+            className="inline-flex items-center gap-1.5 rounded hover:text-accent hover:underline"
+          >
+            <MessagesSquare className="size-3.5 text-muted" />
+            <span className="font-mono">{trace.session_id}</span>
+          </Link>
+        </Tooltip>
       )}
       <span className="ml-auto inline-flex items-center gap-1 font-mono text-muted" title={trace.trace_id}>
         {trace.trace_id.slice(0, 12)}…
@@ -264,7 +277,7 @@ function Timeline({
           {ticks.map((t) => (
             <span
               key={t}
-              className="absolute top-1/2 -translate-y-1/2 tabular"
+              className="absolute top-1/2 tabular"
               style={{ left: `${t * 100}%`, transform: `translate(${t === 0 ? 0 : t === 1 ? -100 : -50}%, -50%)` }}
             >
               {formatDuration(total * t)}

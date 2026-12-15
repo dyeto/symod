@@ -1,5 +1,5 @@
 {
-  "_comment": "USD per 1M tokens. A starting point, not a source of truth: check your provider's price page and override with SYMOD_PRICES. Claude prices as of 2026-11; others as of mid-2026. cache_read / cache_write default to input when absent.",
+  "_comment": "USD per 1M tokens. A starting point, not a source of truth: check your provider's price page and override with SYMOD_PRICES. Claude prices as of 2026-11; Mistral as of 2026-12; others as of mid-2026. Any model ending in :free (OpenRouter) costs 0. cache_read / cache_write default to input when absent.",
   "models": {
     "claude-fable-5-2":   {"input": 8,    "output": 40,   "cache_read": 0.2,   "cache_write": 10},
     "claude-mythos-5-2":  {"input": 8,    "output": 40,   "cache_read": 0.2,   "cache_write": 10},
@@ -46,6 +46,19 @@
     "gemini-2.5-pro":        {"input": 1.25, "output": 10,  "cache_read": 0.31},
     "gemini-2.5-flash":      {"input": 0.3,  "output": 2.5, "cache_read": 0.075},
     "gemini-2.5-flash-lite": {"input": 0.1,  "output": 0.4, "cache_read": 0.025},
-    "gemini-2.0-flash":      {"input": 0.1,  "output": 0.4, "cache_read": 0.025}
+    "gemini-2.0-flash":      {"input": 0.1,  "output": 0.4, "cache_read": 0.025},
+
+    "mistral-large-4":    {"input": 0.7,  "output": 2.1,  "cache_read": 0.07},
+    "mistral-large":      {"input": 0.7,  "output": 2.1,  "cache_read": 0.07},
+    "mistral-medium-3-5": {"input": 1.5,  "output": 7.5},
+    "mistral-medium":     {"input": 1.5,  "output": 7.5},
+    "mistral-small-4":    {"input": 0.15, "output": 0.6},
+    "mistral-small":      {"input": 0.15, "output": 0.6},
+    "ministral-3-14b":    {"input": 0.2,  "output": 0.2},
+    "ministral-14b":      {"input": 0.2,  "output": 0.2},
+    "ministral-3-8b":     {"input": 0.15, "output": 0.15},
+    "ministral-8b":       {"input": 0.15, "output": 0.15},
+    "ministral-3-3b":     {"input": 0.1,  "output": 0.1},
+    "ministral-3b":       {"input": 0.1,  "output": 0.1}
   }
 }

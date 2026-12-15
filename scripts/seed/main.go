@@ -58,6 +58,10 @@ func main() {
 				ago = time.Duration(mrand.Int64N(int64(spreadDur)))
 				raw = vary(raw)
 			}
+			if *n > 1 {
+				// Three rounds of fixtures per session, so sessions have a few turns.
+				raw = suffixSession(raw, fmt.Sprintf("-%d", i/3+1))
+			}
 			post(*url, refresh(raw, time.Now().Add(-ago)), filepath.Base(f))
 			sent++
 		}
@@ -101,6 +105,23 @@ func vary(raw []byte) []byte {
 		case strings.HasPrefix(key, "llm.token_count."):
 			n, _ := strconv.ParseFloat(fmt.Sprint(val["intValue"]), 64)
 			val["intValue"] = strconv.Itoa(int(n * scale))
+		}
+	})
+	b, _ := json.Marshal(doc)
+	return b
+}
+
+// suffixSession appends suffix to every session.id in the request.
+func suffixSession(raw []byte, suffix string) []byte {
+	var doc map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err != nil {
+		fail("%v", err)
+	}
+	walk(doc, func(k string, v any, parent map[string]any) {
+		if val, ok := v.(map[string]any); ok && k == "value" && parent["key"] == "session.id" {
+			val["stringValue"] = fmt.Sprint(val["stringValue"]) + suffix
 		}
 	})
 	b, _ := json.Marshal(doc)
