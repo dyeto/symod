@@ -30,6 +30,12 @@ make docker       # builds symod:dev
 make docker-run   # http://localhost:8338, data kept in the symod-data volume
 ```
 
+Or use the image CI publishes on every push to `main` (linux/amd64 and arm64):
+
+```sh
+docker run --rm -p 8338:8338 -v symod-data:/data ghcr.io/dyeto/symod:latest
+```
+
 ## Send traces from your app
 
 symod reads [OpenInference](https://github.com/Arize-ai/openinference) attributes. Example with LangChain:

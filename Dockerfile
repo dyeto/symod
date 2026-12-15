@@ -1,19 +1,20 @@
 # Build the UI, build a static Go binary with the UI embedded, ship it on a small base.
 
-FROM node:20-alpine AS ui
+FROM --platform=$BUILDPLATFORM node:20-alpine AS ui
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.23-alpine AS go
+FROM --platform=$BUILDPLATFORM golang:1.23-alpine AS go
+ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=ui /src/web/dist ./web/dist
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/symod ./cmd/symod
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w" -o /out/symod ./cmd/symod
 
 FROM alpine:3.20
 RUN adduser -D -H -u 10001 symod && mkdir /data && chown symod /data
