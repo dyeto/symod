@@ -177,6 +177,16 @@ export interface Turn extends TraceSummary {
   input: string;
   output: string;
   error?: string;
+  /** The first tool calls, in order (tool_count has the total). Arguments and results are in the trace. */
+  tools: TurnTool[];
+}
+
+export interface TurnTool {
+  span_id: string;
+  name: string;
+  start_ns: number;
+  end_ns: number;
+  status: Status;
 }
 
 export interface SessionList {

@@ -6,6 +6,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { CopyButton, KindIcon, Kbd } from "@/components/bits";
 import { TopBar } from "@/components/Layout";
 import { SpanPanel } from "@/components/SpanPanel";
+import { TraceGraph, useGraphMode } from "@/components/TraceGraph";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ApiError, getTrace, type Span, type TraceSummary } from "@/lib/api";
 import { kindStyle } from "@/lib/kinds";
@@ -46,7 +47,16 @@ export function TracePage() {
   const select = (spanId: string) => {
     const next = new URLSearchParams(params);
     next.set("span", spanId);
-    setParams(next, { replace: true });
+    setParams(next, { replace: true, state: location.state });
+  };
+  // The view is in the URL, so that a link opens the same one.
+  const graphView = params.get("view") === "graph";
+  const [graphMode, setGraphMode] = useGraphMode();
+  const setView = (view: string) => {
+    const next = new URLSearchParams(params);
+    if (view === "graph") next.set("view", view);
+    else next.delete("view");
+    setParams(next, { replace: true, state: location.state });
   };
   const toggle = (spanId: string, open?: boolean) =>
     setCollapsed((prev) => {
@@ -111,14 +121,35 @@ export function TracePage() {
           <LoopStrip spans={spans} selectedId={selected?.span_id} onSelect={select} />
           <PanelGroup direction="horizontal" autoSaveId="symod-trace-split" className="min-h-0 flex-1">
             <Panel defaultSize={50} minSize={28}>
-              <Timeline
-                rows={rows}
-                trace={query.data.trace}
-                selectedId={selected?.span_id}
-                collapsed={collapsed}
-                onSelect={select}
-                onToggle={toggle}
-              />
+              {graphView ? (
+                <div className="flex h-full flex-col">
+                  <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b bg-surface px-3 text-[11px]">
+                    <ViewSwitch value="graph" onChange={setView} />
+                    <Switch
+                      label="Graph mode"
+                      options={[
+                        { value: "aggregated", label: "Aggregated", title: "One node per step, with its totals" },
+                        { value: "expanded", label: "Expanded", title: "One node per call, in order" },
+                      ]}
+                      value={graphMode}
+                      onChange={setGraphMode}
+                    />
+                  </div>
+                  <div className="min-h-0 flex-1">
+                    <TraceGraph roots={roots} mode={graphMode} selectedId={selected?.span_id} onSelect={select} />
+                  </div>
+                </div>
+              ) : (
+                <Timeline
+                  rows={rows}
+                  trace={query.data.trace}
+                  selectedId={selected?.span_id}
+                  collapsed={collapsed}
+                  onSelect={select}
+                  onToggle={toggle}
+                  onView={setView}
+                />
+              )}
             </Panel>
             <PanelResizeHandle className="w-px bg-border transition-colors hover:bg-accent data-[resize-handle-state=drag]:bg-accent" />
             <Panel defaultSize={50} minSize={30}>
@@ -238,6 +269,49 @@ function LoopStrip({ spans, selectedId, onSelect }: { spans: Span[]; selectedId?
   );
 }
 
+function Switch<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: { value: T; label: string; title?: string }[];
+  value: T;
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex items-center gap-0.5">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          title={o.title}
+          aria-pressed={o.value === value}
+          onClick={() => onChange(o.value)}
+          className={cn(
+            "h-6 cursor-pointer rounded px-2 font-medium",
+            o.value === value ? "bg-surface-2 text-foreground" : "text-muted hover:text-foreground",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const ViewSwitch = ({ value, onChange }: { value: "timeline" | "graph"; onChange: (v: string) => void }) => (
+  <Switch
+    label="View"
+    options={[
+      { value: "timeline", label: "Timeline" },
+      { value: "graph", label: "Graph" },
+    ]}
+    value={value}
+    onChange={onChange}
+  />
+);
+
 function Timeline({
   rows,
   trace,
@@ -245,6 +319,7 @@ function Timeline({
   collapsed,
   onSelect,
   onToggle,
+  onView,
 }: {
   rows: SpanNode[];
   trace: TraceSummary;
@@ -252,6 +327,7 @@ function Timeline({
   collapsed: Set<string>;
   onSelect: (id: string) => void;
   onToggle: (id: string) => void;
+  onView: (view: string) => void;
 }) {
   const total = Math.max(1, trace.end_ns - trace.start_ns);
   const listRef = useRef<HTMLDivElement>(null);
@@ -263,9 +339,9 @@ function Timeline({
   return (
     <div className="flex h-full flex-col">
       <div className="grid h-8 shrink-0 grid-cols-[minmax(180px,44%)_1fr] items-center border-b bg-surface text-[11px] text-muted">
-        <div className="flex items-center gap-2 px-3 font-semibold tracking-wide uppercase">
-          Timeline
-          <span className="hidden items-center gap-1 font-normal tracking-normal normal-case xl:inline-flex">
+        <div className="flex items-center gap-2 px-3">
+          <ViewSwitch value="timeline" onChange={onView} />
+          <span className="hidden items-center gap-1 2xl:inline-flex">
             <Kbd>j</Kbd>
             <Kbd>k</Kbd>
             <Kbd>←</Kbd>

@@ -6,6 +6,7 @@ import { CopyButton, CostText } from "@/components/bits";
 import { LongText } from "@/components/Content";
 import { JsonView } from "@/components/JsonView";
 import { TopBar } from "@/components/Layout";
+import { TurnTools } from "@/components/TurnTools";
 import { ApiError, getSession, type SessionSummary, type Turn } from "@/lib/api";
 import { useLiveInterval } from "@/lib/prefs";
 import { cn, formatAbsolute, formatDuration, formatTokens, tryParseJSON } from "@/lib/utils";
@@ -96,6 +97,8 @@ function Summary({ session: s }: { session: SessionSummary }) {
 }
 
 function TurnView({ turn: t, n, sessionId }: { turn: Turn; n: number; sessionId: string }) {
+  // The trace's back link returns here.
+  const linkState = { from: `/sessions/${encodeURIComponent(sessionId)}`, label: "Session" };
   return (
     <li className="flex flex-col gap-2">
       <div className="flex items-center gap-x-3 text-[12px] text-muted">
@@ -112,7 +115,7 @@ function TurnView({ turn: t, n, sessionId }: { turn: Turn; n: number; sessionId:
         <div className="flex-1" />
         <Link
           to={`/traces/${t.trace_id}`}
-          state={{ from: `/sessions/${encodeURIComponent(sessionId)}`, label: "Session" }}
+          state={linkState}
           className="inline-flex shrink-0 items-center gap-0.5 font-medium text-accent hover:underline"
         >
           Open trace
@@ -120,6 +123,7 @@ function TurnView({ turn: t, n, sessionId }: { turn: Turn; n: number; sessionId:
         </Link>
       </div>
       <Bubble role="user" text={t.input} />
+      <TurnTools turn={t} linkState={linkState} />
       {t.error ? (
         <div className="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-[13px]">
           <div className="flex items-center gap-1.5 font-medium text-danger">

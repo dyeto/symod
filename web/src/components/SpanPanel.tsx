@@ -128,7 +128,9 @@ function Empty({ children }: { children: ReactNode }) {
 function InputView({ span }: { span: Span }) {
   const p = span.payload;
   const t = p.truncated ?? {};
-  if (p.messages_in?.length) {
+  // OpenInference sends only the role of LangChain messages given as dicts: the raw input has the text.
+  const noText = p.messages_in?.every((m) => !m.content && !m.tool_calls?.length);
+  if (p.messages_in?.length && !(noText && p.input)) {
     return (
       <Section title="Messages" extra={t.messages_in ? <TruncatedBadge size={t.messages_in} /> : null}>
         <Messages messages={p.messages_in} />
@@ -158,7 +160,7 @@ function InputView({ span }: { span: Span }) {
   if (p.input) {
     return (
       <Section title="Input" copy={p.input} extra={t.input ? <TruncatedBadge size={t.input} /> : null}>
-        <TextOrJson text={p.input} mime={p.input_mime} />
+        <TextOrJson text={p.input} mime={p.input_mime} openDepth={noText ? 4 : undefined} />
       </Section>
     );
   }

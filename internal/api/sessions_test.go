@@ -70,5 +70,24 @@ func TestSessions(t *testing.T) {
 		second.Error != "PaymentGatewayError: card declined" || second.Status != "error" {
 		t.Errorf("turn 2: %+v", second)
 	}
+	// Each turn lists its tool calls in order, and which ones failed.
+	for i, turn := range got.Turns {
+		if len(turn.Tools) == 0 || len(turn.Tools) != turn.ToolCount {
+			t.Fatalf("turn %d: %d tools listed, %d counted", i+1, len(turn.Tools), turn.ToolCount)
+		}
+		for j, tool := range turn.Tools {
+			if tool.Name == "" || tool.SpanID == "" || tool.EndNs < tool.StartNs || (j > 0 && tool.StartNs < turn.Tools[j-1].StartNs) {
+				t.Errorf("turn %d, tool %d: %+v", i+1, j+1, tool)
+			}
+		}
+	}
+	if first.Tools[0].Status != "ok" || second.Tools[0].Status != "error" {
+		t.Errorf("tool status: %+v, %+v", first.Tools[0], second.Tools[0])
+	}
+	var chatTurns struct{ Turns []store.Turn }
+	e.get(t, "/api/sessions/chat-42", 200, &chatTurns)
+	if tools := chatTurns.Turns[0].Tools; tools == nil || len(tools) != 0 {
+		t.Errorf("a turn without tools must list none, not null: %v", tools)
+	}
 	e.get(t, "/api/sessions/unknown", 404, nil)
 }

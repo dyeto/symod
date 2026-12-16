@@ -29,7 +29,7 @@
   - Spans with unknown attributes are still stored and shown as generic spans.
 - **Write path:** async batching (e.g. every 500 ms or 1,000 spans) so ingest never blocks on disk.
 - **Store:** SQLite in WAL mode. Large payloads (prompts, outputs) go in a separate table, optionally compressed.
-- **UI:** a trace list (filter by model, status, latency, cost), a trace detail view as an agent timeline (LLM → tool → LLM), and a span view (messages, tool arguments and results, tokens).
+- **UI:** a trace list (filter by model, status, latency, cost), a trace detail view as an agent timeline (LLM → tool → LLM) or a graph of its steps (built in the browser from the spans, no extra API; `web/src/lib/graph.ts` and `layout.ts`), and a span view (messages, tool arguments and results, tokens).
 - **Cost:** an embedded price table per model, which users can override with a config file.
 - **Grouping:** OTel resource `service.name` = project (filter). OpenInference `session.id` = conversation (v0.1).
 - **Live updates:** the UI polls every few seconds (MVP); SSE later.
@@ -56,7 +56,7 @@
 - Added after the MVP: cost, a dashboard and sessions.
   - Cost per span: the reported `llm.cost.total`, else tokens × the embedded price table (`internal/pricing`), with exact model-name matching. The cost is stored when the span arrives. Spans without a price are repriced at startup.
   - Dashboard: `GET /api/stats?range=24h|7d|30d&tz=&service=`. It returns totals versus the previous window, a series in hourly or daily buckets aligned to the viewer's timezone, usage by model and by project, and the most expensive traces. A trace counts in the window it started in.
-  - Sessions: traces grouped by their `session.id`. `GET /api/sessions?service=&cursor=` lists them by last activity; `GET /api/sessions/{id}` returns the summary and up to 500 turns, oldest first. A turn's input is the last user message of its first LLM call, and its output the last text of its last LLM call, falling back to the root span's input and output.
+  - Sessions: traces grouped by their `session.id`. `GET /api/sessions?service=&cursor=` lists them by last activity; `GET /api/sessions/{id}` returns the summary and up to 500 turns, oldest first. A turn's input is the last user message of its first LLM call, and its output the last text of its last LLM call, falling back to the root span's input and output. Each turn also lists its tool calls (name, time, status; at most 200); arguments and results are read from the trace when the user opens them.
 - Ship: **local run first**: `make dev` (Go server + Vite dev server) and `make build` (one binary with the UI embedded). Dockerfile (multi-stage) built and run locally.
 - Later (after MVP): GitHub repo, CI, GHCR publishing, multi-arch images.
 - Test: fake OTLP JSON fixtures (OpenInference attributes, agent → LLM → tool → LLM, plus errors, large payloads and unknown attributes), used in Go tests and sent with `make seed` (curl to `/v1/traces`) for UI work. A real LangChain run once at the end to confirm the fixtures are realistic.
