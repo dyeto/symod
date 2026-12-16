@@ -62,8 +62,8 @@
 - Test: fake OTLP JSON fixtures (OpenInference attributes, agent → LLM → tool → LLM, plus errors, large payloads and unknown attributes), used in Go tests and sent with `make seed` (curl to `/v1/traces`) for UI work. A real LangChain run once at the end to confirm the fixtures are realistic.
 
 ## Roadmap
-1. **v0.1:** MVP + cost and dashboard + sessions (done).
-2. **v0.2:** authentication (done), OTel GenAI adapter, search, retention policy, Postgres option.
+1. **v0.1:** MVP + cost and dashboard + sessions + authentication (done).
+2. **v0.2:** OTel GenAI adapter, search, retention policy, user management in the UI, Postgres option.
 3. **v0.3:** experiments (datasets, run a prompt or model across a dataset, compare runs, scores and LLM-as-judge).
 4. Later: a thin native SDK (`symod.trace()`) for apps that don't use OTel.
 
@@ -84,7 +84,7 @@
 - `git init`, README (quick start + security), LICENSE (Apache-2.0).
 - Frontend package manager: npm.
 - Image: `ghcr.io/dyeto/symod`, multi-arch (amd64 + arm64).
-- CI (GitHub Actions): tests + build on push; publish the image on tags.
+- CI (GitHub Actions): tests + build on every push and pull request. The image is published only for a version tag `vX.Y.Z`: `X.Y.Z`, `X.Y` and `latest` (the last release).
 - Versioning: semver, git tags (`v0.1.0`).
 
 ## Out of scope (for now)
