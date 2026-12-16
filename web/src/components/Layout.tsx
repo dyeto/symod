@@ -38,7 +38,7 @@ export function Layout() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   return (
-    <div className="flex h-full">
+    <div className="flex h-full overflow-hidden">
       <Sidebar collapsed={collapsed} onToggle={toggle} />
       <main className="flex min-w-0 flex-1 flex-col">
         <Outlet />
@@ -112,11 +112,18 @@ function Shortcut({ children }: { children: string }) {
   return <kbd className="ml-1 rounded border bg-background px-1 font-mono text-[10px] text-muted">{children}</kbd>;
 }
 
+/** A flow going through an eye. The favicon is the same drawing without the square. */
 export function Logo() {
   return (
     <svg viewBox="0 0 32 32" className="size-6 shrink-0" aria-hidden>
       <rect width="32" height="32" rx="8" className="fill-accent" />
-      <path d="M9 11h14M9 16h9M9 21h12" className="stroke-accent-foreground" strokeWidth="2.6" strokeLinecap="round" />
+      <path
+        d="M4 16H28M7.5 11.5Q16 3.5 24.5 11.5M7.5 20.5Q16 28.5 24.5 20.5"
+        className="fill-none stroke-accent-foreground"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+      />
+      <circle cx="16" cy="16" r="3.6" className="fill-accent-foreground" />
     </svg>
   );
 }
