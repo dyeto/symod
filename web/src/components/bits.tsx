@@ -29,7 +29,8 @@ export function KindIcon({ kind, className }: { kind: string; className?: string
   const k = kindStyle(kind);
   const Icon = k.icon;
   return (
-    <span className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded", k.soft, k.text, className)} title={k.label}>
+    // relative: keeps the sr-only label (absolute) inside its row. Without it, a long list makes the whole page scroll.
+    <span className={cn("relative inline-flex size-5 shrink-0 items-center justify-center rounded", k.soft, k.text, className)} title={k.label}>
       <Icon className="size-3" strokeWidth={2.25} />
       <span className="sr-only">{k.label}</span>
     </span>

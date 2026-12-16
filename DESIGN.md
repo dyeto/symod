@@ -40,6 +40,7 @@ Kinds are also shown with an icon and a label, never by color alone (colorblind-
 - Slow: latency text in amber above a threshold (later: configurable).
 
 ## Layout
+- **Logo:** a flow going through an eye (a line through the pupil, between two eyelids): symod watches what goes through the agent. In a teal rounded square in the app and the README (`docs/images/logo.svg`); without the square for the favicon, where it reads better at 16 px, in a teal that follows the system theme.
 - **Left sidebar** (collapsible): three zones. Top: logo, name and the collapse button (shortcut `[`); collapsed, only the logo shows and turns into the expand button on hover. Middle: Dashboard (home), Traces, Sessions, Evals (shown as "soon"). Bottom: Settings (a direct link), then, with auth on, the user: avatar, display name with the username below in grey (as is, it may be an e-mail), and the log out button on the right. Collapsed: the Settings icon, the avatar (name in a tooltip) and the log out icon, stacked.
 - **Dashboard:** a range picker (24 hours, 7 days, 30 days) next to the title, plus the project selector.
   - KPI tiles: cost, tokens, traces, error rate, p50/p95 latency. Each shows the change against the previous window in neutral ink, because more cost or traffic is not good or bad by itself.
