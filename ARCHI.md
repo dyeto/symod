@@ -84,7 +84,7 @@
 - `git init`, README (quick start + security), LICENSE (Apache-2.0).
 - Frontend package manager: npm.
 - Image: `ghcr.io/dyeto/symod`, multi-arch (amd64 + arm64).
-- CI (GitHub Actions): tests + build on every push and pull request. The image is published only for a version tag `v*`: `0.1.0`, `0.1` and `latest` (the last release).
+- CI (GitHub Actions): tests + build on every push and pull request. The image is published only for a version tag `vX.Y.Z`: `X.Y.Z`, `X.Y` and `latest` (the last release).
 - Versioning: semver, git tags (`v0.1.0`).
 
 ## Out of scope (for now)
