@@ -28,6 +28,7 @@
     "claude-3-haiku":     {"input": 0.25, "output": 1.25, "cache_read": 0.03,  "cache_write": 0.3},
     "claude-3-opus":      {"input": 15,   "output": 75,   "cache_read": 1.5,   "cache_write": 18.75},
 
+    "gpt-6-luna":         {"input": 0.1,  "output": 0.5},
     "gpt-5":              {"input": 1.25, "output": 10,   "cache_read": 0.125},
     "gpt-5-mini":         {"input": 0.25, "output": 2,    "cache_read": 0.025},
     "gpt-5-nano":         {"input": 0.05, "output": 0.4,  "cache_read": 0.005},

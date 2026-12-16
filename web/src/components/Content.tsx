@@ -22,12 +22,12 @@ export function Section({ title, extra, copy, children }: { title: string; extra
 }
 
 /** Shows text as a JSON tree when it parses as JSON, else as preformatted text. */
-export function TextOrJson({ text, mime }: { text: string; mime?: string }) {
+export function TextOrJson({ text, mime, openDepth }: { text: string; mime?: string; openDepth?: number }) {
   const json = mime === "text/plain" ? undefined : tryParseJSON(text);
   if (json !== undefined) {
     return (
       <div className="rounded-md border bg-surface p-2">
-        <JsonView value={json} />
+        <JsonView value={json} openDepth={openDepth} />
       </div>
     );
   }
@@ -139,7 +139,7 @@ export function ToolCallView({ call, result }: { call: ToolCall; result?: string
 }
 
 /** Compact one-line rendering of tool arguments: city="Paris", days=3. */
-function InlineArgs({ value }: { value: unknown }) {
+export function InlineArgs({ value }: { value: unknown }) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return <span className="truncate">{JSON.stringify(value)}</span>;
   }

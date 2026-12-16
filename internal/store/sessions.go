@@ -108,10 +108,25 @@ type Turn struct {
 	Output string `json:"output"`
 	// Error is the message of the first span that failed, if any.
 	Error string `json:"error,omitempty"`
+	// Tools are the first MaxTurnTools tool calls, in order; ToolCount counts
+	// them all. Their arguments and results stay in the trace.
+	Tools []TurnTool `json:"tools"`
+}
+
+// TurnTool is one tool call of a turn.
+type TurnTool struct {
+	SpanID  string `json:"span_id"`
+	Name    string `json:"name"`
+	StartNs int64  `json:"start_ns"`
+	EndNs   int64  `json:"end_ns"`
+	Status  string `json:"status"`
 }
 
 // MaxTurns caps the turns GetSession returns; the summary still counts them all.
 const MaxTurns = 500
+
+// MaxTurnTools caps the tool calls listed per turn.
+const MaxTurnTools = 200
 
 // turnTextMax caps each turn's input and output; the trace holds the full text.
 const turnTextMax = 8000
@@ -156,15 +171,19 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (*SessionSumma
 	return &sum, turns, nil
 }
 
-// fillTurn sets a turn's input, output and error from its spans. The input is
+// fillTurn sets a turn's input, output, error and tool calls from its spans. The input is
 // the last user message the first LLM call received (frameworks resend the
 // whole history, so earlier user messages belong to earlier turns); the output
 // is the last message with text the last LLM call returned. Without LLM
 // messages, both fall back to the root span's input and output.
 func (s *Store) fillTurn(ctx context.Context, t *Turn) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT s.kind, s.parent_id = '', s.status, s.status_message, COALESCE(p.data, '{}')
+	t.Tools = []TurnTool{}
+	rows, err := s.db.QueryContext(ctx, `SELECT s.kind, s.parent_id = '', s.status, s.status_message,
+		CASE WHEN s.kind = 'llm' OR s.parent_id = '' THEN COALESCE(p.data, '{}') ELSE '' END,
+		s.span_id, s.start_ns, s.end_ns,
+		CASE WHEN s.kind = 'tool' THEN COALESCE(NULLIF(json_extract(p.data, '$.tool.name'), ''), s.name) ELSE '' END
 		FROM spans s LEFT JOIN payloads p ON p.trace_id = s.trace_id AND p.span_id = s.span_id
-		WHERE s.trace_id = ? AND (s.kind = 'llm' OR s.parent_id = '' OR s.status = 'error')
+		WHERE s.trace_id = ? AND (s.kind IN ('llm', 'tool') OR s.parent_id = '' OR s.status = 'error')
 		ORDER BY s.start_ns, s.span_id`, t.TraceID)
 	if err != nil {
 		return err
@@ -174,8 +193,13 @@ func (s *Store) fillTurn(ctx context.Context, t *Turn) error {
 	for rows.Next() {
 		var kind, status, msg, data string
 		var isRoot bool
-		if err := rows.Scan(&kind, &isRoot, &status, &msg, &data); err != nil {
+		var tool TurnTool
+		if err := rows.Scan(&kind, &isRoot, &status, &msg, &data, &tool.SpanID, &tool.StartNs, &tool.EndNs, &tool.Name); err != nil {
 			return err
+		}
+		if kind == model.KindTool && len(t.Tools) < MaxTurnTools {
+			tool.Status = status
+			t.Tools = append(t.Tools, tool)
 		}
 		if status == model.StatusError && t.Error == "" {
 			t.Error = msg

@@ -4,7 +4,7 @@
 
 Lightweight, self-hosted tracing for LLM apps and agents. One binary, one SQLite file.
 
-symod receives OpenTelemetry traces (OTLP/HTTP) and shows every LLM call, tool call and retrieval as a timeline built for agent loops.
+symod receives OpenTelemetry traces (OTLP/HTTP) and shows every LLM call, tool call and retrieval as a timeline built for agent loops, and as a graph of the agent's steps with their time, cost and errors.
 
 ![A trace: the agent loop, the timeline of its steps, and the output of an LLM call](docs/images/trace.png)
 
@@ -77,7 +77,7 @@ Spans without OpenInference attributes are kept and shown as generic spans. `ser
 
 ### Sessions
 
-Traces that carry the same `session.id` form a session: the Sessions page shows them in order, as a conversation, with each turn's question, answer, tokens and cost. Pass your conversation ID on every turn. With LangChain or LangGraph (`create_agent` included):
+Traces that carry the same `session.id` form a session: the Sessions page shows them in order, as a conversation, with each turn's question, tool calls, answer, tokens and cost. Pass your conversation ID on every turn. With LangChain or LangGraph (`create_agent` included):
 
 ```python
 agent.invoke({"messages": [...]}, config={"metadata": {"session_id": conversation_id}})
