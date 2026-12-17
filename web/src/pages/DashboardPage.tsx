@@ -1,11 +1,11 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowDownRight, ArrowUpRight, Info } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowDownRight, ArrowUpRight, Info } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { BarChart, Legend, type ChartPoint, type ChartSeries } from "@/components/BarChart";
 import { TopBar } from "@/components/Layout";
 import { Tooltip } from "@/components/ui/tooltip";
-import { getStats, type Stats, type StatsRange } from "@/lib/api";
+import { getStats, type Stats, type StatsRange, type ToolStats } from "@/lib/api";
 import { useLiveInterval } from "@/lib/prefs";
 import { cn, formatCost, formatDuration, formatRelative, formatTokens } from "@/lib/utils";
 
@@ -13,6 +13,7 @@ const RANGES: { value: StatsRange; label: string; previous: string }[] = [
   { value: "24h", label: "24 hours", previous: "previous 24h" },
   { value: "7d", label: "7 days", previous: "previous 7 days" },
   { value: "30d", label: "30 days", previous: "previous 30 days" },
+  // On narrow screens the value itself is the label: 24h, 7d, 30d.
 ];
 
 const COST: ChartSeries[] = [{ label: "Cost", color: "var(--accent)" }];
@@ -55,7 +56,7 @@ export function DashboardPage() {
         ) : !data ? (
           <div className="p-6 text-[13px] text-muted">Loading…</div>
         ) : (
-          <Dashboard stats={data} range={range} />
+          <Dashboard stats={data} range={range} service={service} />
         )}
       </div>
     </>
@@ -64,7 +65,7 @@ export function DashboardPage() {
 
 function RangePicker({ value, onChange }: { value: StatsRange; onChange: (r: StatsRange) => void }) {
   return (
-    <div className="ml-2 flex rounded-md border bg-background p-0.5" role="radiogroup" aria-label="Time range">
+    <div className="ml-2 flex shrink-0 rounded-md border bg-background p-0.5" role="radiogroup" aria-label="Time range">
       {RANGES.map((r) => (
         <button
           key={r.value}
@@ -72,18 +73,19 @@ function RangePicker({ value, onChange }: { value: StatsRange; onChange: (r: Sta
           aria-checked={value === r.value}
           onClick={() => onChange(r.value)}
           className={cn(
-            "h-6 cursor-pointer rounded px-2 text-[12px]",
+            "h-6 cursor-pointer rounded px-2 text-[12px] whitespace-nowrap",
             value === r.value ? "bg-surface-2 font-medium text-foreground" : "text-muted hover:text-foreground",
           )}
         >
-          {r.label}
+          <span className="hidden md:inline">{r.label}</span>
+          <span className="md:hidden">{r.value}</span>
         </button>
       ))}
     </div>
   );
 }
 
-function Dashboard({ stats, range }: { stats: Stats; range: StatsRange }) {
+function Dashboard({ stats, range, service }: { stats: Stats; range: StatsRange; service?: string }) {
   const t = stats.totals;
   const p = stats.previous;
   const prevLabel = RANGES.find((r) => r.value === range)!.previous;
@@ -128,7 +130,7 @@ function Dashboard({ stats, range }: { stats: Stats; range: StatsRange }) {
         <Kpi label="Latency p50" value={t.traces ? formatDuration(t.p50_ns) : "—"} sub={t.traces ? `p95 ${formatDuration(t.p95_ns)}` : "per trace"} />
       </div>
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
         <ChartCard
           title="Cost"
           total={formatCost(t.cost)}
@@ -162,7 +164,10 @@ function Dashboard({ stats, range }: { stats: Stats; range: StatsRange }) {
         <ModelsTable stats={stats} />
         <ProjectsTable stats={stats} />
       </div>
-      <TopTraces stats={stats} />
+      <div className="grid grid-cols-1 items-start gap-3 2xl:grid-cols-2">
+        <ToolsTable stats={stats} service={service} />
+        <TopTraces stats={stats} />
+      </div>
     </div>
   );
 }
@@ -174,7 +179,7 @@ function Card({ title, right, children, className }: { title: ReactNode; right?:
         <h2 className="text-[13px] font-medium">{title}</h2>
         <div className="ml-auto flex items-center gap-3">{right}</div>
       </header>
-      {children}
+      <div className="overflow-x-auto">{children}</div>
     </section>
   );
 }
@@ -284,7 +289,7 @@ const rowTime = (ns: number, bucketNs: number) =>
 function SeriesTable({ data, series, bucketNs, format }: { data: ChartPoint[]; series: ChartSeries[]; bucketNs: number; format: (v: number) => string }) {
   return (
     <div className="h-[168px] overflow-auto">
-      <table className="w-full text-[12px]">
+      <table className={tableCls}>
         <thead className="sticky top-0 bg-background text-muted">
           <tr>
             <th className="px-2 py-1 text-left font-normal">Time</th>
@@ -331,6 +336,9 @@ function CostCell({ cost, unpriced }: { cost: number; unpriced: number }) {
   );
 }
 
+/** The share bar is left out when the tables are side by side on a mid-size screen, so names keep room. */
+const shareCol = "lg:hidden xl:table-cell";
+
 /** Thin bar showing a row's share of the column total. */
 function Share({ value, total }: { value: number; total: number }) {
   const pct = total > 0 ? (value / total) * 100 : 0;
@@ -342,6 +350,10 @@ function Share({ value, total }: { value: number; total: number }) {
 }
 
 const th = "px-3 py-1.5 font-normal";
+/** Rows stay on one line; the card scrolls sideways when it is too narrow. */
+const tableCls = "w-full text-[12px] whitespace-nowrap";
+/** The name column takes the space left and cuts long names. */
+const nameCell = "w-full max-w-0 truncate";
 const td = "px-3 py-1.5";
 
 function ModelsTable({ stats }: { stats: Stats }) {
@@ -351,7 +363,7 @@ function ModelsTable({ stats }: { stats: Stats }) {
       {stats.models.length === 0 ? (
         <Empty>No model calls in this window</Empty>
       ) : (
-        <table className="w-full text-[12px]">
+        <table className={tableCls}>
           <thead className="text-muted">
             <tr>
               <th className={cn(th, "text-left")}>Model</th>
@@ -359,20 +371,20 @@ function ModelsTable({ stats }: { stats: Stats }) {
               <th className={cn(th, "text-right")}>Input</th>
               <th className={cn(th, "text-right")}>Output</th>
               <th className={cn(th, "text-right")}>Cost</th>
-              <th className={th} />
+              <th className={cn(th, shareCol)} />
             </tr>
           </thead>
           <tbody className="tabular">
             {stats.models.map((m) => (
               <tr key={m.model} className="border-t">
-                <td className={cn(td, "font-mono")}>{m.model || <span className="text-muted">(no model name)</span>}</td>
+                <td className={cn(td, nameCell, "font-mono")} title={m.model}>{m.model || <span className="text-muted">(no model name)</span>}</td>
                 <td className={cn(td, "text-right")}>{m.calls.toLocaleString()}</td>
                 <td className={cn(td, "text-right")}>{formatTokens(m.tokens_in)}</td>
                 <td className={cn(td, "text-right")}>{formatTokens(m.tokens_out)}</td>
                 <td className={cn(td, "text-right")}>
                   <CostCell cost={m.cost} unpriced={m.unpriced} />
                 </td>
-                <td className={cn(td, "w-20")}>
+                <td className={cn(td, "w-20", shareCol)}>
                   <Share value={m.cost} total={total} />
                 </td>
               </tr>
@@ -392,7 +404,7 @@ function ProjectsTable({ stats }: { stats: Stats }) {
       {stats.services.length === 0 ? (
         <Empty>No traces in this window</Empty>
       ) : (
-        <table className="w-full text-[12px]">
+        <table className={tableCls}>
           <thead className="text-muted">
             <tr>
               <th className={cn(th, "text-left")}>Project</th>
@@ -400,7 +412,7 @@ function ProjectsTable({ stats }: { stats: Stats }) {
               <th className={cn(th, "text-right")}>Errors</th>
               <th className={cn(th, "text-right")}>Tokens</th>
               <th className={cn(th, "text-right")}>Cost</th>
-              <th className={th} />
+              <th className={cn(th, shareCol)} />
             </tr>
           </thead>
           <tbody className="tabular">
@@ -410,12 +422,12 @@ function ProjectsTable({ stats }: { stats: Stats }) {
                 className="cursor-pointer border-t hover:bg-surface"
                 onClick={() => navigate(`/traces?service=${encodeURIComponent(s.service)}`)}
               >
-                <td className={td}>{s.service}</td>
+                <td className={cn(td, nameCell)} title={s.service}>{s.service}</td>
                 <td className={cn(td, "text-right")}>{s.traces.toLocaleString()}</td>
                 <td className={cn(td, "text-right", s.errors > 0 ? "text-danger" : "text-muted")}>{s.errors.toLocaleString()}</td>
                 <td className={cn(td, "text-right")}>{formatTokens(s.tokens_in + s.tokens_out)}</td>
                 <td className={cn(td, "text-right")}>{formatCost(s.cost)}</td>
-                <td className={cn(td, "w-20")}>
+                <td className={cn(td, "w-20", shareCol)}>
                   <Share value={s.cost} total={total} />
                 </td>
               </tr>
@@ -427,6 +439,92 @@ function ProjectsTable({ stats }: { stats: Stats }) {
   );
 }
 
+type ToolSort = "calls" | "failed" | "avg" | "p95";
+
+const TOOL_SORT: Record<ToolSort, (t: ToolStats) => number> = {
+  calls: (t) => t.calls,
+  failed: (t) => t.errors / t.calls,
+  avg: (t) => t.avg_ns,
+  p95: (t) => t.p95_ns,
+};
+
+function ToolsTable({ stats, service }: { stats: Stats; service?: string }) {
+  const navigate = useNavigate();
+  const [sort, setSort] = useState<ToolSort>("calls");
+  const tools = [...stats.tools].sort((a, b) => TOOL_SORT[sort](b) - TOOL_SORT[sort](a) || b.calls - a.calls);
+  const open = (t: ToolStats) => {
+    const q = new URLSearchParams({ tool: t.name });
+    if (t.errors > 0) q.set("tool_failed", "1");
+    if (service) q.set("service", service);
+    navigate(`/traces?${q}`);
+  };
+  const head = (key: ToolSort, label: string, title: string) => (
+    <th className={cn(th, "text-right")} aria-sort={sort === key ? "descending" : undefined}>
+      <button
+        onClick={() => setSort(key)}
+        title={title}
+        className={cn("inline-flex cursor-pointer items-center gap-0.5 hover:text-foreground", sort === key && "text-foreground")}
+      >
+        {sort === key && <ArrowDown className="size-3" />}
+        {label}
+      </button>
+    </th>
+  );
+  return (
+    <Card
+      title="By tool"
+      right={stats.tools.length >= 50 && <span className="text-[12px] text-muted">The 50 most called</span>}
+    >
+      {tools.length === 0 ? (
+        <Empty>No tool calls in this window</Empty>
+      ) : (
+        <div className="max-h-[360px] overflow-auto">
+          <table className={tableCls}>
+            <thead className="sticky top-0 bg-background text-muted">
+              <tr>
+                <th className={cn(th, "text-left")}>Tool</th>
+                {head("calls", "Calls", "Sort by number of calls")}
+                {head("failed", "Failed", "Sort by failure rate")}
+                {head("avg", "Avg", "Sort by average duration")}
+                {head("p95", "p95", "Sort by p95 duration: 95% of the calls are faster")}
+              </tr>
+            </thead>
+            <tbody className="tabular">
+              {tools.map((t) => (
+                <tr
+                  key={t.name}
+                  className="cursor-pointer border-t hover:bg-surface"
+                  onClick={() => open(t)}
+                  title={t.errors > 0 ? `Open the ${t.failed_traces} trace(s) where ${t.name} failed` : `Open the traces that called ${t.name}`}
+                >
+                  <td className={cn(td, nameCell, "font-mono")} title={t.name}>{t.name}</td>
+                  <td className={cn(td, "text-right")}>{t.calls.toLocaleString()}</td>
+                  <td className={cn(td, "text-right", t.errors > 0 ? "text-danger" : "text-muted")}>
+                    {t.errors > 0 ? (
+                      <>
+                        {formatRate(t.errors / t.calls)} <span className="text-muted">({t.errors.toLocaleString()})</span>
+                      </>
+                    ) : (
+                      "0"
+                    )}
+                  </td>
+                  <td className={cn(td, "text-right")}>{formatDuration(t.avg_ns)}</td>
+                  <td className={cn(td, "text-right")}>{formatDuration(t.p95_ns)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+const formatRate = (r: number) => `${(r * 100).toFixed(r < 0.1 ? 1 : 0)}%`;
+
+/** Shown when the card is full width: from 768 px for the project, 1024 px for the model; not at 2xl, where it is half width. */
+const wideOnly = { project: "hidden md:table-cell 2xl:hidden", model: "hidden lg:table-cell 2xl:hidden" };
+
 function TopTraces({ stats }: { stats: Stats }) {
   const navigate = useNavigate();
   const now = Date.now();
@@ -435,12 +533,12 @@ function TopTraces({ stats }: { stats: Stats }) {
       {stats.top_traces.length === 0 ? (
         <Empty>No priced traces in this window</Empty>
       ) : (
-        <table className="w-full text-[12px]">
+        <table className={tableCls}>
           <thead className="text-muted">
             <tr>
               <th className={cn(th, "text-left")}>Name</th>
-              <th className={cn(th, "text-left")}>Project</th>
-              <th className={cn(th, "text-left")}>Model</th>
+              <th className={cn(th, "text-left", wideOnly.project)}>Project</th>
+              <th className={cn(th, "text-left", wideOnly.model)}>Model</th>
               <th className={cn(th, "text-right")}>Tokens</th>
               <th className={cn(th, "text-right")}>Duration</th>
               <th className={cn(th, "text-right")}>When</th>
@@ -450,14 +548,14 @@ function TopTraces({ stats }: { stats: Stats }) {
           <tbody className="tabular">
             {stats.top_traces.map((t) => (
               <tr key={t.trace_id} className="cursor-pointer border-t hover:bg-surface" onClick={() => navigate(`/traces/${t.trace_id}`)}>
-                <td className={cn(td, "font-medium")}>
-                  <span className="inline-flex items-center gap-1.5">
+                <td className={cn(td, nameCell, "font-medium")} title={t.name}>
+                  <span className="inline-flex max-w-full items-center gap-1.5">
                     {t.status === "error" && <AlertCircle className="size-3.5 text-danger" aria-label="Error" />}
-                    {t.name}
+                    <span className="truncate">{t.name}</span>
                   </span>
                 </td>
-                <td className={cn(td, "text-muted")}>{t.service}</td>
-                <td className={cn(td, "font-mono text-muted")}>{t.model || "—"}</td>
+                <td className={cn(td, "text-muted", wideOnly.project)}>{t.service}</td>
+                <td className={cn(td, "font-mono text-muted", wideOnly.model)}>{t.model || "—"}</td>
                 <td className={cn(td, "text-right")}>{formatTokens(t.tokens_in + t.tokens_out)}</td>
                 <td className={cn(td, "text-right")}>{formatDuration(t.end_ns - t.start_ns)}</td>
                 <td className={cn(td, "text-right text-muted")}>{formatRelative(t.start_ns, now)}</td>

@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import { Loader2, Sparkles, Wrench } from "lucide-react";
+import { Loader2, Sparkles, Wrench, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { CostText, KindIcon, Kbd, StatusCell } from "@/components/bits";
@@ -14,16 +14,21 @@ import { cn, formatAbsolute, formatDuration, formatRelative, formatTokens } from
 
 const col = createColumnHelper<TraceSummary>();
 
+/** hide: classes that hide a column on narrow screens, so the name keeps room. */
+type ColumnMeta = { className?: string; align?: string; hide?: string };
+
 export function TracesPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const service = params.get("service") ?? "";
   const status = params.get("status") === "error" ? "error" : "";
+  const tool = params.get("tool") ?? "";
+  const toolFailed = tool !== "" && params.get("tool_failed") === "1";
   const live = useLiveInterval();
 
   const query = useInfiniteQuery({
-    queryKey: ["traces", service, status],
-    queryFn: ({ pageParam }) => listTraces({ service, status, cursor: pageParam }),
+    queryKey: ["traces", service, status, tool, toolFailed],
+    queryFn: ({ pageParam }) => listTraces({ service, status, tool, toolFailed, cursor: pageParam }),
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor || undefined,
     refetchInterval: live,
@@ -44,7 +49,7 @@ export function TracesPage() {
   }, [traces, query.data]);
   useEffect(() => {
     seen.current = null; // filters changed: what is listed is not "new"
-  }, [service, status]);
+  }, [service, status, tool, toolFailed]);
 
   // Re-render every 15s so relative times stay current.
   const [now, setNow] = useState(Date.now());
@@ -107,7 +112,7 @@ export function TracesPage() {
             </Tooltip>
           );
         },
-        meta: { className: "w-28" },
+        meta: { className: "w-28", hide: "hidden lg:table-cell" },
       }),
       col.display({
         id: "tokens",
@@ -137,7 +142,7 @@ export function TracesPage() {
       col.accessor("model", {
         header: "Model",
         cell: (c) => <span className="truncate font-mono text-[12px] text-muted">{c.getValue() || "—"}</span>,
-        meta: { className: "w-44" },
+        meta: { className: "w-44", hide: "hidden xl:table-cell" },
       }),
       col.accessor("status", {
         header: "Status",
@@ -177,7 +182,14 @@ export function TracesPage() {
     setParams(next);
   };
 
-  const noTracesAtAll = query.isSuccess && traces.length === 0 && !service && !status;
+  const clearTool = () => {
+    const next = new URLSearchParams(params);
+    next.delete("tool");
+    next.delete("tool_failed");
+    setParams(next);
+  };
+
+  const noTracesAtAll = query.isSuccess && traces.length === 0 && !service && !status && !tool;
 
   return (
     <>
@@ -202,6 +214,17 @@ export function TracesPage() {
             </button>
           ))}
         </div>
+        {tool && (
+          <span className="ml-2 inline-flex h-6 min-w-0 items-center gap-1.5 rounded-md border bg-surface pr-0.5 pl-2 text-[12px]">
+            <Wrench className="size-3 shrink-0 text-kind-tool" />
+            <span className="truncate">
+              {toolFailed ? "Failed" : "Called"} <span className="font-mono">{tool}</span>
+            </span>
+            <button onClick={clearTool} aria-label="Remove tool filter" className="flex size-5 cursor-pointer items-center justify-center rounded text-muted hover:text-foreground">
+              <X className="size-3" />
+            </button>
+          </span>
+        )}
         <span className="ml-auto hidden items-center gap-1 text-[12px] text-muted lg:inline-flex">
           <Kbd>j</Kbd>
           <Kbd>k</Kbd> to move, <Kbd>↵</Kbd> to open
@@ -223,11 +246,11 @@ export function TracesPage() {
               {table.getHeaderGroups().map((hg) => (
                 <tr key={hg.id} className="border-b">
                   {hg.headers.map((h) => {
-                    const meta = h.column.columnDef.meta as { className?: string; align?: string } | undefined;
+                    const meta = h.column.columnDef.meta as ColumnMeta | undefined;
                     return (
                       <th
                         key={h.id}
-                        className={cn("h-8 px-3 text-left text-[11px] font-semibold tracking-wide text-muted uppercase", meta?.className)}
+                        className={cn("h-8 px-3 text-left text-[11px] font-semibold tracking-wide text-muted uppercase", meta?.className, meta?.hide)}
                       >
                         {flexRender(h.column.columnDef.header, h.getContext())}
                       </th>
@@ -250,9 +273,9 @@ export function TracesPage() {
                   )}
                 >
                   {row.getVisibleCells().map((cell) => {
-                    const meta = cell.column.columnDef.meta as { className?: string; align?: string } | undefined;
+                    const meta = cell.column.columnDef.meta as ColumnMeta | undefined;
                     return (
-                      <td key={cell.id} className={cn("truncate px-3", meta?.align === "right" && "text-right")}>
+                      <td key={cell.id} className={cn("truncate px-3", meta?.align === "right" && "text-right", meta?.hide)}>
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </td>
                     );

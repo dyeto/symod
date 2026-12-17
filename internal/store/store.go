@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS traces (
 CREATE INDEX IF NOT EXISTS traces_start ON traces (start_ns DESC, trace_id);
 CREATE INDEX IF NOT EXISTS traces_service_start ON traces (service, start_ns DESC);
 CREATE INDEX IF NOT EXISTS traces_session ON traces (session_id, start_ns) WHERE session_id != '';
+CREATE INDEX IF NOT EXISTS spans_tool ON spans (name, status, trace_id) WHERE kind = 'tool';
 `
 
 // migrations add columns that databases created by earlier versions lack.
@@ -252,7 +253,10 @@ type TraceSummary struct {
 type ListFilter struct {
 	Service string
 	Status  string // "" or "error"
-	Limit   int
+	// Tool keeps the traces that called this tool; with ToolFailed, where it failed.
+	Tool       string
+	ToolFailed bool
+	Limit      int
 	// Cursor continues after the last row of the previous page: "<start_ns>:<trace_id>".
 	Cursor string
 }
@@ -270,6 +274,14 @@ func (s *Store) ListTraces(ctx context.Context, f ListFilter) ([]TraceSummary, s
 	}
 	if f.Status == model.StatusError {
 		where = append(where, "status = 'error'")
+	}
+	if f.Tool != "" {
+		sub := "trace_id IN (SELECT trace_id FROM spans WHERE kind = 'tool' AND name = ?"
+		if f.ToolFailed {
+			sub += " AND status = 'error'"
+		}
+		where = append(where, sub+")")
+		args = append(args, f.Tool)
 	}
 	if f.Cursor != "" {
 		ns, id, ok := strings.Cut(f.Cursor, ":")
