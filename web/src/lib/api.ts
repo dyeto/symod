@@ -142,6 +142,9 @@ const get = <T>(path: string) => request<T>("GET", path);
 export interface ListParams {
   service?: string;
   status?: string;
+  /** Traces that called this tool; with toolFailed, where it failed. */
+  tool?: string;
+  toolFailed?: boolean;
   cursor?: string;
   limit?: number;
 }
@@ -150,6 +153,8 @@ export function listTraces(p: ListParams): Promise<TraceList> {
   const q = new URLSearchParams();
   if (p.service) q.set("service", p.service);
   if (p.status) q.set("status", p.status);
+  if (p.tool) q.set("tool", p.tool);
+  if (p.tool && p.toolFailed) q.set("tool_failed", "1");
   if (p.cursor) q.set("cursor", p.cursor);
   q.set("limit", String(p.limit ?? 50));
   return get(`/api/traces?${q}`);
@@ -251,6 +256,16 @@ export interface ServiceStats {
   cost: number;
 }
 
+export interface ToolStats {
+  name: string;
+  calls: number;
+  errors: number;
+  traces: number;
+  failed_traces: number;
+  avg_ns: number;
+  p95_ns: number;
+}
+
 export interface Stats {
   range: StatsRange;
   bucket_ns: number;
@@ -259,6 +274,7 @@ export interface Stats {
   series: StatsBucket[];
   models: ModelStats[];
   services: ServiceStats[];
+  tools: ToolStats[];
   top_traces: TraceSummary[];
 }
 

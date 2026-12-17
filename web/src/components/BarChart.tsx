@@ -24,7 +24,9 @@ interface Props {
   height?: number;
 }
 
-const M = { top: 8, right: 4, bottom: 20, left: 44 };
+const M = { top: 8, right: 4, bottom: 20 };
+/** Width of one character of the 10 px axis labels (tabular digits), with some margin. */
+const CHAR_W = 6.5;
 const GAP = 2; // surface gap between stacked segments
 
 /** Stacked bar chart over time, plain SVG. Hover shows the bucket's values. */
@@ -43,7 +45,9 @@ export function BarChart({ data, series, range, bucketNs, format, height = 168 }
 
   const totals = data.map((d) => d.values.reduce((a, b) => a + b, 0));
   const { max, ticks } = niceScale(Math.max(0, ...totals));
-  const plotW = Math.max(0, width - M.left - M.right);
+  // The left margin fits the longest value label, such as $0.0025 or 1.5M.
+  const left = Math.ceil(Math.max(28, ...ticks.map((t) => format(t).length * CHAR_W + 8)));
+  const plotW = Math.max(0, width - left - M.right);
   const plotH = height - M.top - M.bottom;
   const band = data.length ? plotW / data.length : 0;
   const barW = Math.max(2, Math.min(band * 0.64, 28));
@@ -52,7 +56,7 @@ export function BarChart({ data, series, range, bucketNs, format, height = 168 }
   const empty = totals.every((t) => t === 0);
 
   const hovered = hover !== null ? data[hover] : undefined;
-  const tipLeft = hover !== null ? M.left + hover * band + band / 2 : 0;
+  const tipLeft = hover !== null ? left + hover * band + band / 2 : 0;
 
   return (
     <div ref={ref} className="relative" style={{ height }} onMouseLeave={() => setHover(null)}>
@@ -60,15 +64,15 @@ export function BarChart({ data, series, range, bucketNs, format, height = 168 }
         <svg width={width} height={height} className="block" role="img" aria-label="Bar chart; use the table view for values">
           {ticks.map((t) => (
             <g key={t}>
-              <line x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} stroke={t === 0 ? "var(--border)" : "var(--grid)"} />
-              <text x={M.left - 6} y={y(t)} dy="0.32em" textAnchor="end" className="fill-muted text-[10px] tabular">
+              <line x1={left} x2={width - M.right} y1={y(t)} y2={y(t)} stroke={t === 0 ? "var(--border)" : "var(--grid)"} />
+              <text x={left - 6} y={y(t)} dy="0.32em" textAnchor="end" className="fill-muted text-[10px] tabular">
                 {format(t)}
               </text>
             </g>
           ))}
-          {hover !== null && <rect x={M.left + hover * band} y={M.top} width={band} height={plotH} className="fill-surface-2" />}
+          {hover !== null && <rect x={left + hover * band} y={M.top} width={band} height={plotH} className="fill-surface-2" />}
           {data.map((d, i) => {
-            const x = M.left + i * band + (band - barW) / 2;
+            const x = left + i * band + (band - barW) / 2;
             let base = 0;
             const segs = d.values.map((v, k) => ({ v, k })).filter((s) => s.v > 0);
             return (
@@ -85,12 +89,12 @@ export function BarChart({ data, series, range, bucketNs, format, height = 168 }
                   return <path key={s.k} d={barPath(x, y1, barW, h, top ? Math.min(4, barW / 2, h) : 0)} fill={series[s.k].color} />;
                 })}
                 {i % labelEvery === 0 && (
-                  <text x={M.left + i * band + band / 2} y={height - 5} textAnchor="middle" className="fill-muted text-[10px]">
+                  <text x={left + i * band + band / 2} y={height - 5} textAnchor="middle" className="fill-muted text-[10px]">
                     {tickLabel(d.t, range)}
                   </text>
                 )}
                 <rect
-                  x={M.left + i * band}
+                  x={left + i * band}
                   y={M.top}
                   width={band}
                   height={plotH}
@@ -101,7 +105,7 @@ export function BarChart({ data, series, range, bucketNs, format, height = 168 }
             );
           })}
           {empty && (
-            <text x={M.left + plotW / 2} y={M.top + plotH / 2} textAnchor="middle" className="fill-muted text-[12px]">
+            <text x={left + plotW / 2} y={M.top + plotH / 2} textAnchor="middle" className="fill-muted text-[12px]">
               No data in this window
             </text>
           )}

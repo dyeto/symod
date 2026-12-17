@@ -61,6 +61,21 @@ type ServiceStats struct {
 	Cost      float64 `json:"cost"`
 }
 
+// ToolStats is the calls of one tool. Durations are of the tool spans.
+type ToolStats struct {
+	Name   string `json:"name"`
+	Calls  int64  `json:"calls"`
+	Errors int64  `json:"errors"`
+	// Traces that called the tool, and those where it failed at least once.
+	Traces       int64 `json:"traces"`
+	FailedTraces int64 `json:"failed_traces"`
+	AvgNs        int64 `json:"avg_ns"`
+	P95Ns        int64 `json:"p95_ns"`
+}
+
+// MaxTools is how many tools the dashboard lists, the most called first.
+const MaxTools = 50
+
 // Stats is everything the dashboard shows for one window.
 type Stats struct {
 	Totals    StatsTotals    `json:"totals"`
@@ -68,6 +83,7 @@ type Stats struct {
 	Series    []StatsBucket  `json:"series"`
 	Models    []ModelStats   `json:"models"`
 	Services  []ServiceStats `json:"services"`
+	Tools     []ToolStats    `json:"tools"`
 	TopTraces []TraceSummary `json:"top_traces"` // most expensive first
 }
 
@@ -90,7 +106,7 @@ func (s *Store) GetStats(ctx context.Context, f StatsFilter) (*Stats, error) {
 	if f.BucketNs <= 0 || f.ToNs <= f.FromNs {
 		return nil, fmt.Errorf("bad window")
 	}
-	out := &Stats{Series: []StatsBucket{}, Models: []ModelStats{}, Services: []ServiceStats{}, TopTraces: []TraceSummary{}}
+	out := &Stats{Series: []StatsBucket{}, Models: []ModelStats{}, Services: []ServiceStats{}, Tools: []ToolStats{}, TopTraces: []TraceSummary{}}
 	var err error
 	if out.Totals, err = s.totals(ctx, f.Service, f.FromNs, f.ToNs); err != nil {
 		return nil, err
@@ -105,6 +121,9 @@ func (s *Store) GetStats(ctx context.Context, f StatsFilter) (*Stats, error) {
 		return nil, err
 	}
 	if out.Services, err = s.services(ctx, f); err != nil {
+		return nil, err
+	}
+	if out.Tools, err = s.tools(ctx, f); err != nil {
 		return nil, err
 	}
 	if out.TopTraces, err = s.topTraces(ctx, f); err != nil {
@@ -132,12 +151,16 @@ func (s *Store) totals(ctx context.Context, service string, from, to int64) (Sta
 		if t.P50Ns, err = s.durationAt(ctx, w, args, (t.Traces-1)/2); err != nil {
 			return t, err
 		}
-		if t.P95Ns, err = s.durationAt(ctx, w, args, (t.Traces-1)*95/100); err != nil {
+		if t.P95Ns, err = s.durationAt(ctx, w, args, p95Rank(t.Traces)); err != nil {
 			return t, err
 		}
 	}
 	return t, nil
 }
+
+// p95Rank is the rank (0 = fastest) of the 95th percentile of n durations,
+// by the nearest-rank method: 95% of them are at most that long.
+func p95Rank(n int64) int64 { return (n*95+99)/100 - 1 }
 
 // durationAt returns the trace duration at rank offset (0 = fastest).
 func (s *Store) durationAt(ctx context.Context, w string, args []any, offset int64) (int64, error) {
@@ -233,6 +256,34 @@ func (s *Store) services(ctx context.Context, f StatsFilter) ([]ServiceStats, er
 	for rows.Next() {
 		var v ServiceStats
 		if err := rows.Scan(&v.Service, &v.Traces, &v.Errors, &v.TokensIn, &v.TokensOut, &v.Cost); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) tools(ctx context.Context, f StatsFilter) ([]ToolStats, error) {
+	w, args := window(f.Service, f.FromNs, f.ToNs)
+	// SQLite has no percentile function: the p95 is read at its rank, as for traces.
+	rows, err := s.db.QueryContext(ctx, `WITH c AS (
+			SELECT s.name, s.trace_id, s.status = 'error' AS failed, s.end_ns - s.start_ns AS d,
+				ROW_NUMBER() OVER (PARTITION BY s.name ORDER BY s.end_ns - s.start_ns) - 1 AS rank,
+				COUNT(*) OVER (PARTITION BY s.name) AS n
+			FROM traces t JOIN spans s ON s.trace_id = t.trace_id
+			WHERE `+w+` AND s.kind = 'tool')
+		SELECT name, COUNT(*), SUM(failed), COUNT(DISTINCT trace_id),
+			COUNT(DISTINCT CASE WHEN failed THEN trace_id END), CAST(AVG(d) AS INTEGER),
+			MAX(CASE WHEN rank = (n * 95 + 99) / 100 - 1 THEN d END)
+		FROM c GROUP BY name ORDER BY 2 DESC, name LIMIT ?`, append(args, MaxTools)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ToolStats{}
+	for rows.Next() {
+		var v ToolStats
+		if err := rows.Scan(&v.Name, &v.Calls, &v.Errors, &v.Traces, &v.FailedTraces, &v.AvgNs, &v.P95Ns); err != nil {
 			return nil, err
 		}
 		out = append(out, v)

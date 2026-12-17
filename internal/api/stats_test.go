@@ -136,3 +136,73 @@ func TestStats(t *testing.T) {
 		t.Fatalf("after reprice: cost %v unpriced %d", s.Totals.Cost, s.Totals.Unpriced)
 	}
 }
+
+type toolCall struct {
+	name   string
+	ms     int
+	failed bool
+}
+
+// toolTrace builds an OTLP JSON request with one tool span per call.
+func toolTrace(traceID string, start time.Time, calls ...toolCall) []byte {
+	var spans []string
+	for i, c := range calls {
+		ns := start.UnixNano() + int64(i)*int64(time.Second)
+		code := 1
+		if c.failed {
+			code = 2
+		}
+		spans = append(spans, fmt.Sprintf(`{"traceId":%q,"spanId":"%016x","name":%q,
+			"startTimeUnixNano":"%d","endTimeUnixNano":"%d","status":{"code":%d},
+			"attributes":[{"key":"openinference.span.kind","value":{"stringValue":"TOOL"}},
+				{"key":"tool.name","value":{"stringValue":%q}}]}`,
+			traceID, i+1, c.name, ns, ns+int64(c.ms)*int64(time.Millisecond), code, c.name))
+	}
+	return []byte(`{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"svc"}}]},
+		"scopeSpans":[{"spans":[` + strings.Join(spans, ",") + `]}]}]}`)
+}
+
+func TestToolStats(t *testing.T) {
+	e := setup(t)
+	now := time.Now().Add(-time.Hour)
+	var calls []toolCall
+	for ms := 1; ms <= 100; ms++ {
+		calls = append(calls, toolCall{"search", ms, ms == 100})
+	}
+	e.post(t, toolTrace(strings.Repeat("1", 32), now, calls...))
+	e.post(t, toolTrace(strings.Repeat("2", 32), now, toolCall{"search", 10, false}, toolCall{"book", 30, true}, toolCall{"book", 10, false}))
+	e.post(t, toolTrace(strings.Repeat("3", 32), now.Add(-48*time.Hour), toolCall{"old", 10, false}))
+	e.writer.Flush()
+
+	var s store.Stats
+	e.get(t, "/api/stats?range=24h", 200, &s)
+	if len(s.Tools) != 2 {
+		t.Fatalf("tools %+v", s.Tools)
+	}
+	search, book := s.Tools[0], s.Tools[1]
+	ms := int64(time.Millisecond)
+	// 101 calls: the p95 is the 96th fastest (nearest rank), 95 ms.
+	if search.Name != "search" || search.Calls != 101 || search.Errors != 1 || search.Traces != 2 || search.FailedTraces != 1 || search.P95Ns != 95*ms {
+		t.Fatalf("search %+v", search)
+	}
+	if search.AvgNs != (5050+10)*ms/101 {
+		t.Fatalf("search avg %d", search.AvgNs)
+	}
+	if book.Name != "book" || book.Calls != 2 || book.Errors != 1 || book.AvgNs != 20*ms || book.P95Ns != 30*ms {
+		t.Fatalf("book %+v", book)
+	}
+
+	var list struct{ Traces []store.TraceSummary }
+	e.get(t, "/api/traces?tool=search", 200, &list)
+	if len(list.Traces) != 2 {
+		t.Fatalf("tool=search: %d traces", len(list.Traces))
+	}
+	e.get(t, "/api/traces?tool=book&tool_failed=1", 200, &list)
+	if len(list.Traces) != 1 || list.Traces[0].TraceID != strings.Repeat("2", 32) {
+		t.Fatalf("tool=book failed: %+v", list.Traces)
+	}
+	e.get(t, "/api/traces?tool=search&tool_failed=1", 200, &list)
+	if len(list.Traces) != 1 || list.Traces[0].TraceID != strings.Repeat("1", 32) {
+		t.Fatalf("tool=search failed: %+v", list.Traces)
+	}
+}

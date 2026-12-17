@@ -16,7 +16,7 @@ Used in my own projects first, then released as open source.
 - **Stack:** Go backend, React + Tailwind + shadcn/ui UI (see ARCHI.md).
 - **Shape:** one Go binary, SQLite, zero config, one port (default `8338`), configured with environment variables.
 - **Distribution:** Docker first; other channels may come later.
-- **Ingest:** OTLP; OpenInference attributes first, OTel GenAI (`gen_ai.*`) second. No custom SDKs.
+- **Ingest:** OTLP; OpenInference attributes; OTel GenAI (`gen_ai.*`) postponed until that convention is stable. No custom SDKs.
 - **Key UI:** a timeline built for agent and tool calls (LLM → tool → LLM), as polished as Langfuse or better.
 - **Design:** teal accent on a zinc base, Inter + JetBrains Mono (see DESIGN.md).
 - **Security:** accounts in SQLite (no extra service), off by default and turned on with `SYMOD_ENABLE_AUTH=true`. The first account is created from a setup link with a token printed in the log; more accounts with the `symod user` commands, all admins for now (the `users` table has roles). Ingestion uses API keys (`smd_…`, stored hashed), separate from logins. User management in the UI and SSO later. No telemetry, ever.

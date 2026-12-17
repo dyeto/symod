@@ -88,10 +88,12 @@ func (h *handlers) listTraces(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	traces, next, err := h.store.ListTraces(r.Context(), store.ListFilter{
-		Service: q.Get("service"),
-		Status:  q.Get("status"),
-		Limit:   limit,
-		Cursor:  q.Get("cursor"),
+		Service:    q.Get("service"),
+		Status:     q.Get("status"),
+		Tool:       q.Get("tool"),
+		ToolFailed: q.Get("tool_failed") == "1",
+		Limit:      limit,
+		Cursor:     q.Get("cursor"),
 	})
 	if errors.Is(err, store.ErrBadCursor) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
