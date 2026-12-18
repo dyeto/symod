@@ -112,6 +112,29 @@ requests.post(
 
 Scores show on the trace, filter the trace list, and the Scores page shows each one over time: the average (or share of true) and the labels, with the change against the previous period. Set there whether higher or lower is better, to color the changes.
 
+### Experiments
+
+An experiment is one pass of a dataset through your agent: one trace per item, whose root span carries `symod.experiment.name` and `symod.experiment.item.id`. Symod groups them, and compares two experiments item by item.
+
+```python
+from opentelemetry import trace
+import requests
+
+tracer = trace.get_tracer("experiments")
+for item in dataset:
+    with tracer.start_as_current_span("item") as span:
+        span.set_attribute("symod.experiment.name", "prompt-v2-2026-12-18")
+        span.set_attribute("symod.experiment.item.id", item["id"])  # the same in every experiment
+        output = agent.invoke(item["input"])
+        trace_id = format(span.get_span_context().trace_id, "032x")
+    requests.post("http://localhost:8338/v1/scores",
+                  json={"trace_id": trace_id, "name": "correct", "value": output == item["expected"]})
+```
+
+- Scores on an item's trace are its item scores; a score for the whole experiment (an F1, a pass rate) is sent with `"experiment": "<name>"` instead of `trace_id`.
+- Run an item again under the same name and its latest trace counts; every run counts in cost and errors.
+- The Experiments page lists them with their items, cost, errors, latency and scores. Tick two to compare: totals side by side, then each item `A → B`, green when better and red when worse by the score's direction (set on the Scores page).
+
 ## Configuration
 
 Environment variables only:

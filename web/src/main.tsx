@@ -8,6 +8,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { PrefsProvider } from "./lib/prefs";
 import { LoginPage, RequireAuth, SetupPage } from "./pages/AuthPages";
 import { DashboardPage } from "./pages/DashboardPage";
+import { ComparePage, ExperimentPage, ExperimentsPage } from "./pages/ExperimentsPage";
 import { ScorePage, ScoresPage } from "./pages/ScoresPage";
 import { SessionPage } from "./pages/SessionPage";
 import { SessionsPage } from "./pages/SessionsPage";
@@ -48,6 +49,9 @@ createRoot(document.getElementById("root")!).render(
                 <Route path="sessions/:id" element={<SessionPage />} />
                 <Route path="scores" element={<ScoresPage />} />
                 <Route path="scores/:name" element={<ScorePage />} />
+                <Route path="experiments" element={<ExperimentsPage />} />
+                <Route path="experiments/compare" element={<ComparePage />} />
+                <Route path="experiments/*" element={<ExperimentPage />} />
                 <Route path="settings" element={<SettingsLayout />}>
                   <Route index element={<SettingsIndex />} />
                   <Route path="profile" element={<ProfileSettings />} />

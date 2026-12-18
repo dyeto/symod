@@ -177,12 +177,13 @@ func (s *Store) DeleteScore(ctx context.Context, scope, target, spanID, name str
 
 const scoreCols = `scope, span_id, name, value, is_bool, label, explanation, source, created_at, updated_at`
 
-func scanScore(sc interface{ Scan(...any) error }) (Score, error) {
+// scanScore scans scoreCols, after the columns given in lead.
+func scanScore(sc interface{ Scan(...any) error }, lead ...any) (Score, error) {
 	var out Score
 	var value sql.NullFloat64
 	var isBool bool
-	err := sc.Scan(&out.Scope, &out.SpanID, &out.Name, &value, &isBool, &out.Label, &out.Explanation,
-		&out.Source, &out.CreatedAt, &out.UpdatedAt)
+	err := sc.Scan(append(lead, &out.Scope, &out.SpanID, &out.Name, &value, &isBool, &out.Label, &out.Explanation,
+		&out.Source, &out.CreatedAt, &out.UpdatedAt)...)
 	if value.Valid {
 		if isBool {
 			out.Value = value.Float64 != 0

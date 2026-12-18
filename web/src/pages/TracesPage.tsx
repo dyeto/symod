@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import { Gauge, Loader2, Sparkles, Wrench, X } from "lucide-react";
+import { FlaskConical, Gauge, Loader2, Sparkles, Wrench, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { CostText, KindIcon, Kbd, StatusCell } from "@/components/bits";
@@ -27,11 +27,13 @@ export function TracesPage() {
   const toolFailed = tool !== "" && params.get("tool_failed") === "1";
   const score = readCondition(params);
   const scoreKey = score ? conditionText(score) : "";
+  const experiment = params.get("experiment") ?? "";
+  const item = experiment ? (params.get("item") ?? "") : "";
   const live = useLiveInterval();
 
   const query = useInfiniteQuery({
-    queryKey: ["traces", service, status, tool, toolFailed, scoreKey],
-    queryFn: ({ pageParam }) => listTraces({ service, status, tool, toolFailed, score, cursor: pageParam }),
+    queryKey: ["traces", service, status, tool, toolFailed, scoreKey, experiment, item],
+    queryFn: ({ pageParam }) => listTraces({ service, status, tool, toolFailed, score, experiment, item, cursor: pageParam }),
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor || undefined,
     refetchInterval: live,
@@ -52,7 +54,7 @@ export function TracesPage() {
   }, [traces, query.data]);
   useEffect(() => {
     seen.current = null; // filters changed: what is listed is not "new"
-  }, [service, status, tool, toolFailed, scoreKey]);
+  }, [service, status, tool, toolFailed, scoreKey, experiment, item]);
 
   // Re-render every 15s so relative times stay current.
   const [now, setNow] = useState(Date.now());
@@ -198,7 +200,14 @@ export function TracesPage() {
     setParams(next);
   };
 
-  const noTracesAtAll = query.isSuccess && traces.length === 0 && !service && !status && !tool && !score;
+  const clearExperiment = () => {
+    const next = new URLSearchParams(params);
+    next.delete("experiment");
+    next.delete("item");
+    setParams(next);
+  };
+
+  const noTracesAtAll = query.isSuccess && traces.length === 0 && !service && !status && !tool && !score && !experiment;
 
   return (
     <>
@@ -239,6 +248,18 @@ export function TracesPage() {
             <Gauge className="size-3 shrink-0 text-muted" />
             <span className="truncate font-mono">{conditionText(score)}</span>
             <button onClick={clearScore} aria-label="Remove score filter" className="flex size-5 cursor-pointer items-center justify-center rounded text-muted hover:text-foreground">
+              <X className="size-3" />
+            </button>
+          </span>
+        )}
+        {experiment && (
+          <span className="ml-2 inline-flex h-6 min-w-0 items-center gap-1.5 rounded-md border bg-surface pr-0.5 pl-2 text-[12px]">
+            <FlaskConical className="size-3 shrink-0 text-muted" />
+            <span className="truncate font-mono">
+              {experiment}
+              {item && <span className="text-muted"> · {item}</span>}
+            </span>
+            <button onClick={clearExperiment} aria-label="Remove experiment filter" className="flex size-5 cursor-pointer items-center justify-center rounded text-muted hover:text-foreground">
               <X className="size-3" />
             </button>
           </span>

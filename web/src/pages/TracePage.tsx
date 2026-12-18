@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowLeft, ChevronRight, Loader2, MessagesSquare } from "lucide-react";
+import { AlertCircle, ArrowLeft, ChevronRight, FlaskConical, Loader2, MessagesSquare } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { CopyButton, KindIcon, Kbd } from "@/components/bits";
 import { TopBar } from "@/components/Layout";
+import { experimentPath } from "@/lib/experiments";
 import { ScoreChips } from "@/components/ScoreChips";
 import { SpanPanel } from "@/components/SpanPanel";
 import { TraceGraph, useGraphMode } from "@/components/TraceGraph";
@@ -217,6 +218,18 @@ function Summary({ trace }: { trace: TraceSummary }) {
           >
             <MessagesSquare className="size-3.5 text-muted" />
             <span className="font-mono">{trace.session_id}</span>
+          </Link>
+        </Tooltip>
+      )}
+      {trace.experiment && (
+        <Tooltip content={trace.item ? `Item ${trace.item} of this experiment` : "Open the experiment"}>
+          <Link
+            to={experimentPath(trace.experiment)}
+            className="inline-flex min-w-0 items-center gap-1.5 rounded hover:text-accent hover:underline"
+          >
+            <FlaskConical className="size-3.5 shrink-0 text-muted" />
+            <span className="truncate font-mono">{trace.experiment}</span>
+            {trace.item && <span className="shrink-0 font-mono text-muted">· {trace.item}</span>}
           </Link>
         </Tooltip>
       )}

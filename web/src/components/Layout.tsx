@@ -64,7 +64,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
         <NavItem to={`/sessions${q}`} icon={<MessagesSquare />} label="Sessions" collapsed={collapsed} />
         <NavSection label="Evaluation" collapsed={collapsed} />
         <NavItem to={`/scores${q}`} icon={<Gauge />} label="Scores" collapsed={collapsed} />
-        <NavItem icon={<FlaskConical />} label="Experiments" collapsed={collapsed} soon />
+        <NavItem to={`/experiments${q}`} icon={<FlaskConical />} label="Experiments" collapsed={collapsed} />
       </nav>
       <div className="flex flex-col gap-0.5 border-t p-2">
         <NavItem to="/settings" icon={<Settings />} label="Settings" collapsed={collapsed} />
@@ -282,9 +282,11 @@ function ProjectSelect() {
       options={options}
       icon={<Boxes className="size-3.5 text-muted" />}
       onChange={(v) => {
-        // Stay on the dashboard and the Scores pages; from a trace or a session, go to its list.
-        const stay = pathname === "/dashboard" || pathname === "/scores" || pathname.startsWith("/scores/");
-        const page = stay ? pathname : pathname.startsWith("/sessions") ? "/sessions" : "/traces";
+        // Stay on the dashboard, the Scores pages and the experiment list; from a trace,
+        // a session, an experiment or a comparison, go to its list.
+        const stay = pathname === "/dashboard" || pathname === "/scores" || pathname.startsWith("/scores/") || pathname === "/experiments";
+        const list = pathname.startsWith("/experiments") ? "/experiments" : pathname.startsWith("/sessions") ? "/sessions" : "/traces";
+        const page = stay ? pathname : list;
         const next = new URLSearchParams(pathname === page ? params : undefined);
         if (v === ALL) next.delete("service");
         else next.set("service", v);

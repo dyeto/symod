@@ -131,7 +131,7 @@ function Change({ summary: s, label }: { summary: Pick<ScoreSummary, "avg" | "pr
 }
 
 /** The most frequent labels with their share; all of them on hover. */
-function Labels({ summary: s }: { summary: ScoreSummary }) {
+export function Labels({ summary: s }: { summary: Pick<ScoreSummary, "labels" | "other_labels"> }) {
   if (s.labels.length === 0) return <span className="text-muted">—</span>;
   const total = s.labels.reduce((a, l) => a + l.count, 0) + s.other_labels;
   const pct = (n: number) => `${Math.round((n / total) * 100)}%`;
@@ -176,13 +176,15 @@ const DIRECTIONS: { value: ScoreDirection; label: string; hint: string }[] = [
 ];
 
 /** Which way is better, for coloring changes. Saved for the whole instance. */
-function DirectionSelect({ name, value, disabled }: { name: string; value: ScoreDirection; disabled?: boolean }) {
+export function DirectionSelect({ name, value, disabled }: { name: string; value: ScoreDirection; disabled?: boolean }) {
   const qc = useQueryClient();
   const set = useMutation({
     mutationFn: (d: ScoreDirection) => setScoreDirection(name, d),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["scores"] });
       qc.invalidateQueries({ queryKey: ["score", name] });
+      qc.invalidateQueries({ queryKey: ["experiments"] });
+      qc.invalidateQueries({ queryKey: ["experiment"] });
     },
   });
   if (disabled) return <span className="text-muted">—</span>;
@@ -361,7 +363,7 @@ function ScoreView({ d, range, service }: { d: ScoreDetail; range: StatsRange; s
   );
 }
 
-function Stat({ label, children }: { label: string; children: ReactNode }) {
+export function Stat({ label, children }: { label: string; children: ReactNode }) {
   return (
     <span className="inline-flex items-center gap-2">
       <span className="text-muted">{label}</span>
@@ -370,7 +372,7 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function TraceLink({ to, children }: { to: string; children: ReactNode }) {
+export function TraceLink({ to, children }: { to: string; children: ReactNode }) {
   return (
     <Link to={to} className="inline-flex items-center gap-1 text-accent hover:underline">
       {children}

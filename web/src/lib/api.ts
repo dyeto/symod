@@ -32,6 +32,9 @@ export interface TraceSummary {
   /** USD; spans without a known price are left out and counted in unpriced. */
   cost: number;
   unpriced: number;
+  /** From symod.experiment.name and symod.experiment.item.id on the root span. */
+  experiment?: string;
+  item?: string;
 }
 
 export interface ToolCall {
@@ -163,6 +166,9 @@ export interface ListParams {
   tool?: string;
   toolFailed?: boolean;
   score?: ScoreCondition;
+  /** Traces of an experiment; with item, of one item. */
+  experiment?: string;
+  item?: string;
   cursor?: string;
   limit?: number;
 }
@@ -186,6 +192,8 @@ export function listTraces(p: ListParams): Promise<TraceList> {
     q.set("score", p.score.name);
     if (p.score.op && p.score.arg !== undefined) q.set(p.score.op, p.score.arg);
   }
+  if (p.experiment) q.set("experiment", p.experiment);
+  if (p.experiment && p.item) q.set("item", p.item);
   if (p.cursor) q.set("cursor", p.cursor);
   q.set("limit", String(p.limit ?? 50));
   return get(`/api/traces?${q}`);
@@ -412,3 +420,89 @@ export const deleteApiKey = (id: number) => request<void>("DELETE", `/api/keys/$
 
 /** Name to show for a user. */
 export const displayName = (u: User) => u.name || u.username;
+
+/** The item scores of an experiment, by name: the latest trace of each item counts. */
+export interface ItemScoreSummary {
+  name: string;
+  direction: ScoreDirection;
+  count: number;
+  values: number;
+  is_bool: boolean;
+  avg: number | null;
+  labels: { label: string; count: number }[];
+  other_labels: number;
+}
+
+/** Traces sharing symod.experiment.name. Cost, tokens and errors count retries too. */
+export interface ExperimentSummary {
+  name: string;
+  service: string;
+  first_ns: number;
+  last_ns: number;
+  end_ns: number;
+  traces: number;
+  items: number;
+  errors: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost: number;
+  unpriced: number;
+  p50_ns: number;
+  p95_ns: number;
+  /** The experiment's own scores. */
+  scores: Score[];
+  item_scores: ItemScoreSummary[];
+}
+
+export interface ExperimentItem {
+  item: string;
+  /** The item's latest trace. */
+  trace: TraceSummary;
+  /** Traces of the item; more than 1 when retried. */
+  runs: number;
+  input: string;
+  output: string;
+  scores: Score[];
+}
+
+export interface ExperimentDetail {
+  experiment: ExperimentSummary;
+  items: ExperimentItem[];
+  unassigned: TraceSummary[];
+  unassigned_count: number;
+}
+
+export interface ScoreChange {
+  name: string;
+  direction: ScoreDirection;
+  better: number;
+  worse: number;
+  same: number;
+  /** For direction "none": items whose value changed. */
+  changed: number;
+}
+
+export interface ExperimentComparison {
+  a: ExperimentSummary;
+  b: ExperimentSummary;
+  items: { item: string; a: ExperimentItem; b: ExperimentItem }[];
+  only_a: ExperimentItem[];
+  only_b: ExperimentItem[];
+  changes: ScoreChange[];
+}
+
+export function listExperiments(p: { service?: string; cursor?: string }): Promise<{ experiments: ExperimentSummary[]; next_cursor: string }> {
+  const q = new URLSearchParams();
+  if (p.service) q.set("service", p.service);
+  if (p.cursor) q.set("cursor", p.cursor);
+  return get(`/api/experiments?${q}`);
+}
+
+/** The name may hold slashes: the server reads the rest of the path. */
+export function getExperiment(name: string): Promise<ExperimentDetail> {
+  return get(`/api/experiments/${name.split("/").map(encodeURIComponent).join("/")}`);
+}
+
+export function compareExperiments(a: string, b: string): Promise<ExperimentComparison> {
+  return get(`/api/experiments/compare?${new URLSearchParams({ a, b })}`);
+}

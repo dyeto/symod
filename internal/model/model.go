@@ -44,6 +44,10 @@ type Span struct {
 	// price table. Nil when unknown (no tokens, or a model without a price).
 	Cost      *float64 `json:"cost,omitempty"`
 	SessionID string   `json:"session_id,omitempty"`
+	// Experiment and Item come from symod.experiment.name and
+	// symod.experiment.item.id, set on the root span of each item's trace.
+	Experiment string `json:"experiment,omitempty"`
+	Item       string `json:"item,omitempty"`
 
 	Payload Payload `json:"payload"`
 }

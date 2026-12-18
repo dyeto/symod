@@ -8,7 +8,18 @@ import { Tooltip } from "./ui/tooltip";
  * Scores as chips: name, then value and label. Hover shows the explanation
  * and who scored; a click opens the traces with the same value.
  */
-export function ScoreChips({ scores, service, className }: { scores: Score[]; service?: string | null; className?: string }) {
+export function ScoreChips({
+  scores,
+  service,
+  className,
+  link = true,
+}: {
+  scores: Score[];
+  service?: string | null;
+  className?: string;
+  /** False for scores that are not on traces (an experiment's): no click. */
+  link?: boolean;
+}) {
   const navigate = useNavigate();
   if (scores.length === 0) return null;
   const open = (s: Score) => {
@@ -25,14 +36,17 @@ export function ScoreChips({ scores, service, className }: { scores: Score[]; se
             <div className="flex flex-col gap-1 py-0.5">
               {s.explanation && <span className="whitespace-pre-wrap">{s.explanation}</span>}
               <span className="text-muted">
-                Scored by {SOURCE_LABEL[s.source]}. Click for the traces with the same {s.value !== undefined ? "value" : "label"}.
+                Scored by {SOURCE_LABEL[s.source]}.{link && ` Click for the traces with the same ${s.value !== undefined ? "value" : "label"}.`}
               </span>
             </div>
           }
         >
           <button
-            onClick={() => open(s)}
-            className="inline-flex h-6 max-w-72 cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2 text-[12px] hover:bg-surface-2"
+            onClick={link ? () => open(s) : undefined}
+            className={cn(
+              "inline-flex h-6 max-w-72 items-center gap-1.5 rounded-md border bg-background px-2 text-[12px]",
+              link ? "cursor-pointer hover:bg-surface-2" : "cursor-default",
+            )}
           >
             <span className="truncate text-muted">{s.name}</span>
             {s.value !== undefined && (

@@ -30,6 +30,10 @@ func Register(mux *http.ServeMux, s *store.Store, log *slog.Logger) {
 	mux.HandleFunc("GET /api/scores", h.listScores)
 	mux.HandleFunc("GET /api/scores/{name}", h.getScore)
 	mux.HandleFunc("PUT /api/scores/{name}/direction", h.setDirection)
+	mux.HandleFunc("GET /api/experiments", h.listExperiments)
+	// More specific than {name...}, so an experiment named "compare" cannot be opened by URL.
+	mux.HandleFunc("GET /api/experiments/compare", h.compareExperiments)
+	mux.HandleFunc("GET /api/experiments/{name...}", h.getExperiment)
 	// Sent by the user's code with an API key, like /v1/traces (see internal/auth).
 	mux.HandleFunc("POST /v1/scores", h.putScores)
 	mux.HandleFunc("DELETE /v1/scores", h.deleteScore)
@@ -107,6 +111,8 @@ func (h *handlers) listTraces(w http.ResponseWriter, r *http.Request) {
 		Tool:       q.Get("tool"),
 		ToolFailed: q.Get("tool_failed") == "1",
 		Score:      score,
+		Experiment: q.Get("experiment"),
+		Item:       q.Get("item"),
 		Limit:      limit,
 		Cursor:     q.Get("cursor"),
 	})
