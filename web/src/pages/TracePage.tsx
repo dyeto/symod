@@ -5,10 +5,11 @@ import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { CopyButton, KindIcon, Kbd } from "@/components/bits";
 import { TopBar } from "@/components/Layout";
+import { ScoreChips } from "@/components/ScoreChips";
 import { SpanPanel } from "@/components/SpanPanel";
 import { TraceGraph, useGraphMode } from "@/components/TraceGraph";
 import { Tooltip } from "@/components/ui/tooltip";
-import { ApiError, getTrace, type Span, type TraceSummary } from "@/lib/api";
+import { ApiError, getTrace, type Score, type Span, type TraceSummary } from "@/lib/api";
 import { kindStyle } from "@/lib/kinds";
 import { useLiveInterval } from "@/lib/prefs";
 import { buildTree, flatten, type SpanNode } from "@/lib/tree";
@@ -118,6 +119,7 @@ export function TracePage() {
       ) : (
         <>
           <Summary trace={query.data.trace} />
+          <TraceScores scores={query.data.scores.filter((sc) => sc.scope === "trace")} service={service} />
           <LoopStrip spans={spans} selectedId={selected?.span_id} onSelect={select} />
           <PanelGroup direction="horizontal" autoSaveId="symod-trace-split" className="min-h-0 flex-1">
             <Panel defaultSize={50} minSize={28}>
@@ -153,7 +155,14 @@ export function TracePage() {
             </Panel>
             <PanelResizeHandle className="w-px bg-border transition-colors hover:bg-accent data-[resize-handle-state=drag]:bg-accent" />
             <Panel defaultSize={50} minSize={30}>
-              {selected ? <SpanPanel span={selected} trace={query.data.trace} spans={spans} /> : null}
+              {selected ? (
+                <SpanPanel
+                  span={selected}
+                  trace={query.data.trace}
+                  spans={spans}
+                  scores={query.data.scores.filter((sc) => sc.scope === "span" && sc.span_id === selected.span_id)}
+                />
+              ) : null}
             </Panel>
           </PanelGroup>
         </>
@@ -215,6 +224,16 @@ function Summary({ trace }: { trace: TraceSummary }) {
         {trace.trace_id.slice(0, 12)}…
         <CopyButton text={trace.trace_id} className="size-5" label="Copy trace ID" />
       </span>
+    </div>
+  );
+}
+
+function TraceScores({ scores, service }: { scores: Score[]; service: string | null }) {
+  if (scores.length === 0) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b px-4 py-1.5">
+      <span className="mr-1 text-[11px] font-semibold tracking-wide text-muted uppercase">Scores</span>
+      <ScoreChips scores={scores} service={service} />
     </div>
   );
 }

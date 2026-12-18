@@ -88,7 +88,7 @@ export OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<your API key>` : ""}`,
   );
 }
 
-function Code({ text, prompt }: { text: string; prompt?: boolean }) {
+export function Code({ text, prompt }: { text: string; prompt?: boolean }) {
   return (
     <div className="group relative border-b last:border-b-0">
       <pre className={cn("overflow-x-auto p-4 pr-12 font-mono text-[12px] leading-5", prompt && "break-all whitespace-pre-wrap")}>

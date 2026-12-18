@@ -117,7 +117,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(schema + authSchema); err != nil {
+	if _, err := db.Exec(schema + authSchema + scoreSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
@@ -256,7 +256,9 @@ type ListFilter struct {
 	// Tool keeps the traces that called this tool; with ToolFailed, where it failed.
 	Tool       string
 	ToolFailed bool
-	Limit      int
+	// Score keeps the traces with a score that meets it.
+	Score *ScoreFilter
+	Limit int
 	// Cursor continues after the last row of the previous page: "<start_ns>:<trace_id>".
 	Cursor string
 }
@@ -282,6 +284,11 @@ func (s *Store) ListTraces(ctx context.Context, f ListFilter) ([]TraceSummary, s
 		}
 		where = append(where, sub+")")
 		args = append(args, f.Tool)
+	}
+	if f.Score != nil {
+		w, a := f.Score.where()
+		where = append(where, w)
+		args = append(args, a...)
 	}
 	if f.Cursor != "" {
 		ns, id, ok := strings.Cut(f.Cursor, ":")

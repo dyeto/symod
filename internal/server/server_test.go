@@ -500,3 +500,34 @@ func TestUserCommands(t *testing.T) {
 		t.Fatalf("last account: %v", err)
 	}
 }
+
+func TestScoresAuth(t *testing.T) {
+	const key = "env-key-0123456789abcdef"
+	score := map[string]any{"trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "name": "ok", "value": true}
+
+	off := setup(t, auth.Config{})
+	off.want(http.DefaultClient, req{"POST", "/v1/scores", score, nil}, 200)
+	off.want(http.DefaultClient, req{"GET", "/api/scores", nil, nil}, 200)
+
+	e := setup(t, auth.Config{Enabled: true, IngestKey: key})
+	c := e.client()
+	e.setupAdmin(c)
+	e.want(http.DefaultClient, req{"POST", "/v1/scores", score, nil}, 401)
+	e.want(http.DefaultClient, req{"POST", "/v1/scores", score, map[string]string{"Authorization": "Bearer " + key}}, 200)
+	e.want(http.DefaultClient, req{"DELETE", "/v1/scores", score, nil}, 401)
+	// A key does not open the score pages; a login does.
+	e.want(http.DefaultClient, req{"GET", "/api/scores", nil, map[string]string{"Authorization": "Bearer " + key}}, 401)
+	e.want(c, req{"GET", "/api/scores", nil, nil}, 200)
+
+	// No CORS on /v1/scores: browsers must not hold the key.
+	pre, _ := http.NewRequest("OPTIONS", e.srv.URL+"/v1/scores", nil)
+	pre.Header.Set("Origin", "http://app.example")
+	resp, err := http.DefaultClient.Do(pre)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Header.Get("Access-Control-Allow-Origin") != "" || resp.StatusCode == 204 {
+		t.Fatalf("preflight on /v1/scores: %d %v", resp.StatusCode, resp.Header)
+	}
+}

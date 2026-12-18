@@ -1,4 +1,4 @@
-// Package api serves symod's REST API for the UI.
+// Package api serves symod's REST API for the UI, and POST /v1/scores.
 package api
 
 import (
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -26,6 +27,12 @@ func Register(mux *http.ServeMux, s *store.Store, log *slog.Logger) {
 	mux.HandleFunc("GET /api/stats", h.stats)
 	mux.HandleFunc("GET /api/sessions", h.listSessions)
 	mux.HandleFunc("GET /api/sessions/{id}", h.getSession)
+	mux.HandleFunc("GET /api/scores", h.listScores)
+	mux.HandleFunc("GET /api/scores/{name}", h.getScore)
+	mux.HandleFunc("PUT /api/scores/{name}/direction", h.setDirection)
+	// Sent by the user's code with an API key, like /v1/traces (see internal/auth).
+	mux.HandleFunc("POST /v1/scores", h.putScores)
+	mux.HandleFunc("DELETE /v1/scores", h.deleteScore)
 }
 
 // statRanges are the dashboard windows and the width of one bar in each.
@@ -35,26 +42,23 @@ var statRanges = map[string]struct{ span, bucket time.Duration }{
 	"30d": {30 * 24 * time.Hour, 24 * time.Hour},
 }
 
-// stats serves the dashboard. range is 24h, 7d or 30d; tz is the viewer's UTC
-// offset in minutes (east positive), so day bars start at local midnight.
-// The window ends at the end of the current bucket.
-func (h *handlers) stats(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+// statsWindow reads range (24h, 7d or 30d; default 24h), tz (the viewer's UTC
+// offset in minutes, east positive, so day bars start at local midnight) and
+// service. The window ends at the end of the current bucket.
+func statsWindow(q url.Values) (store.StatsFilter, string, error) {
 	rng := q.Get("range")
 	if rng == "" {
 		rng = "24h"
 	}
 	sr, ok := statRanges[rng]
 	if !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "range must be 24h, 7d or 30d"})
-		return
+		return store.StatsFilter{}, "", errors.New("range must be 24h, 7d or 30d")
 	}
 	tz := 0
 	if v := q.Get("tz"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < -14*60 || n > 14*60 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tz must be minutes between -840 and 840"})
-			return
+			return store.StatsFilter{}, "", errors.New("tz must be minutes between -840 and 840")
 		}
 		tz = n
 	}
@@ -62,12 +66,17 @@ func (h *handlers) stats(w http.ResponseWriter, r *http.Request) {
 	bucket := int64(sr.bucket)
 	local := time.Now().UnixNano() + off
 	to := (local/bucket+1)*bucket - off
-	stats, err := h.store.GetStats(r.Context(), store.StatsFilter{
-		Service:  q.Get("service"),
-		FromNs:   to - int64(sr.span),
-		ToNs:     to,
-		BucketNs: bucket,
-	})
+	return store.StatsFilter{Service: q.Get("service"), FromNs: to - int64(sr.span), ToNs: to, BucketNs: bucket}, rng, nil
+}
+
+// stats serves the dashboard.
+func (h *handlers) stats(w http.ResponseWriter, r *http.Request) {
+	f, rng, err := statsWindow(r.URL.Query())
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	stats, err := h.store.GetStats(r.Context(), f)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -76,7 +85,7 @@ func (h *handlers) stats(w http.ResponseWriter, r *http.Request) {
 		Range    string `json:"range"`
 		BucketNs int64  `json:"bucket_ns"`
 		*store.Stats
-	}{rng, bucket, stats})
+	}{rng, f.BucketNs, stats})
 }
 
 type handlers struct {
@@ -87,11 +96,17 @@ type handlers struct {
 func (h *handlers) listTraces(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
+	score, err := scoreFilter(q)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	traces, next, err := h.store.ListTraces(r.Context(), store.ListFilter{
 		Service:    q.Get("service"),
 		Status:     q.Get("status"),
 		Tool:       q.Get("tool"),
 		ToolFailed: q.Get("tool_failed") == "1",
+		Score:      score,
 		Limit:      limit,
 		Cursor:     q.Get("cursor"),
 	})
@@ -116,10 +131,16 @@ func (h *handlers) getTrace(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
+	scores, err := h.store.TraceScores(r.Context(), trace.TraceID)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
-		Trace *store.TraceSummary `json:"trace"`
-		Spans []model.Span        `json:"spans"`
-	}{trace, spans})
+		Trace  *store.TraceSummary `json:"trace"`
+		Spans  []model.Span        `json:"spans"`
+		Scores []store.Score       `json:"scores"`
+	}{trace, spans, scores})
 }
 
 func (h *handlers) listSessions(w http.ResponseWriter, r *http.Request) {

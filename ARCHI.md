@@ -34,12 +34,14 @@
 - **Grouping:** OTel resource `service.name` = project (filter). OpenInference `session.id` = conversation (v0.1).
 - **Live updates:** the UI polls every few seconds (MVP); SSE later.
 - **Limits:** reject OTLP requests > 10 MB; truncate stored input/output > 1 MB and flag them `truncated`.
+- **Scores:** `POST /v1/scores` (API key, like `/v1/traces`; no CORS, so the key stays out of browsers), JSON only, one score or `{"scores": [...]}` (up to 1000, 1 MB), all stored or none. Exactly one target: `trace_id` (with an optional `span_id`), `experiment` or `session_id`. A `value` (number or boolean) and/or a `label`, an `explanation`, a `source` (`code`, `human`, `llm`). Same target and name replaces the score. A name's values are numbers or booleans, set by the first one stored (the write runs in a `BEGIN IMMEDIATE` transaction: it waits for the span writer instead of failing with SQLITE_BUSY, and two first scores of a name cannot race). `DELETE /v1/scores` removes one. Reading, with a login: scores in `GET /api/traces/{id}`; `GET /api/traces?score=<name>&lt|lte|gt|gte|eq|label=`; `GET /api/scores?range=&tz=&service=` (per name: count, average or share of true, top 10 labels, previous window; trace and span scores of traces started in the window); `GET /api/scores/{name}` (adds the series and the 10th percentile); `PUT /api/scores/{name}/direction` (`higher`, `lower`, `none`). Experiment and session scores are stored but not shown yet.
 
 ## Data model (minimal)
 - `traces(id, name, start, end, status, tokens_in, tokens_out, cost, tags)`
 - `spans(id, trace_id, parent_id, kind[llm|tool|chain|retriever], name, model, start, end, status, tokens, cost)`
 - `payloads(span_id, input, output, attributes_json)`
-- Later: `datasets`, `dataset_items`, `experiments`, `runs`, `scores`.
+- `scores(scope[trace|span|experiment|session], target, span_id, name, value, is_bool, label, explanation, source, created_at, updated_at)`, keyed by (scope, target, span_id, name); `score_names(name, direction)`, a row only when the direction is not the default (higher). Scores are not tied to traces by a foreign key: they may arrive first. A future retention policy must delete the scores of the traces it deletes, and those of experiments and sessions left without traces.
+- Later: experiments (see `docs/prompts/evals.md`).
 
 ## Stack (decided: Go + React)
 - **Go:** a static binary, cheap concurrency, and an easy OTLP protobuf import.
@@ -65,7 +67,7 @@
 1. **v0.1:** MVP + cost and dashboard + sessions + authentication (done).
 2. **v0.2:** agent graph and tool stats (done); search, retention policy, user management in the UI, Postgres option.
 3. **Later:** OTel GenAI adapter, once the convention is stable.
-4. **v0.3:** experiments (datasets, run a prompt or model across a dataset, compare runs, scores and LLM-as-judge).
+4. **v0.3:** scores (done on `feat/evals`), then experiments and a small Python SDK (`docs/prompts/evals.md`); later LLM-as-judge and manual scores.
 5. Later: a thin native SDK (`symod.trace()`) for apps that don't use OTel.
 
 ## Security & privacy

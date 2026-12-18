@@ -4,6 +4,7 @@ import {
   Boxes,
   LayoutDashboard,
   FlaskConical,
+  Gauge,
   LogOut,
   MessagesSquare,
   Settings,
@@ -61,7 +62,9 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
         <NavItem to={`/dashboard${q}`} icon={<LayoutDashboard />} label="Dashboard" collapsed={collapsed} />
         <NavItem to={`/traces${q}`} icon={<Activity />} label="Traces" collapsed={collapsed} />
         <NavItem to={`/sessions${q}`} icon={<MessagesSquare />} label="Sessions" collapsed={collapsed} />
-        <NavItem icon={<FlaskConical />} label="Evals" collapsed={collapsed} soon />
+        <NavSection label="Evaluation" collapsed={collapsed} />
+        <NavItem to={`/scores${q}`} icon={<Gauge />} label="Scores" collapsed={collapsed} />
+        <NavItem icon={<FlaskConical />} label="Experiments" collapsed={collapsed} soon />
       </nav>
       <div className="flex flex-col gap-0.5 border-t p-2">
         <NavItem to="/settings" icon={<Settings />} label="Settings" collapsed={collapsed} />
@@ -126,6 +129,12 @@ export function Logo() {
       <circle cx="16" cy="16" r="3.6" className="fill-accent-foreground" />
     </svg>
   );
+}
+
+/** A small grey title over a group of items; a thin line when collapsed. */
+function NavSection({ label, collapsed }: { label: string; collapsed: boolean }) {
+  if (collapsed) return <div className="mx-1 my-2 border-t" aria-hidden />;
+  return <div className="px-2 pt-4 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">{label}</div>;
 }
 
 const navBase = "flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] [&_svg]:size-4 [&_svg]:shrink-0";
@@ -273,8 +282,9 @@ function ProjectSelect() {
       options={options}
       icon={<Boxes className="size-3.5 text-muted" />}
       onChange={(v) => {
-        // Stay on the dashboard or a list; from a trace or a session, go to its list.
-        const page = pathname === "/dashboard" ? "/dashboard" : pathname.startsWith("/sessions") ? "/sessions" : "/traces";
+        // Stay on the dashboard and the Scores pages; from a trace or a session, go to its list.
+        const stay = pathname === "/dashboard" || pathname === "/scores" || pathname.startsWith("/scores/");
+        const page = stay ? pathname : pathname.startsWith("/sessions") ? "/sessions" : "/traces";
         const next = new URLSearchParams(pathname === page ? params : undefined);
         if (v === ALL) next.delete("service");
         else next.set("service", v);

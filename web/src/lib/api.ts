@@ -97,6 +97,23 @@ export interface TraceList {
 export interface TraceDetail {
   trace: TraceSummary;
   spans: Span[];
+  /** Scores of the trace and of its spans, trace scores first. */
+  scores: Score[];
+}
+
+export type ScoreSource = "code" | "human" | "llm";
+
+/** A score sent by the user's code: a value (number or boolean), a label, or both. */
+export interface Score {
+  scope: "trace" | "span" | "experiment" | "session";
+  span_id?: string;
+  name: string;
+  value?: number | boolean;
+  label?: string;
+  explanation?: string;
+  source: ScoreSource;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface Service {
@@ -145,8 +162,18 @@ export interface ListParams {
   /** Traces that called this tool; with toolFailed, where it failed. */
   tool?: string;
   toolFailed?: boolean;
+  score?: ScoreCondition;
   cursor?: string;
   limit?: number;
+}
+
+export type ScoreOp = "lt" | "lte" | "gt" | "gte" | "eq" | "label";
+
+/** Traces with a score of that name (on the trace or a span); op and arg narrow it. eq takes a number, true or false. */
+export interface ScoreCondition {
+  name: string;
+  op?: ScoreOp;
+  arg?: string;
 }
 
 export function listTraces(p: ListParams): Promise<TraceList> {
@@ -155,6 +182,10 @@ export function listTraces(p: ListParams): Promise<TraceList> {
   if (p.status) q.set("status", p.status);
   if (p.tool) q.set("tool", p.tool);
   if (p.tool && p.toolFailed) q.set("tool_failed", "1");
+  if (p.score) {
+    q.set("score", p.score.name);
+    if (p.score.op && p.score.arg !== undefined) q.set(p.score.op, p.score.arg);
+  }
   if (p.cursor) q.set("cursor", p.cursor);
   q.set("limit", String(p.limit ?? 50));
   return get(`/api/traces?${q}`);
@@ -215,6 +246,9 @@ export function listSessions(p: { service?: string; cursor?: string; limit?: num
 export const getSession = (id: string) => get<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`);
 
 export type StatsRange = "24h" | "7d" | "30d";
+
+/** The viewer's UTC offset in minutes, so day buckets start at local midnight. */
+const tzParam = () => String(-new Date().getTimezoneOffset());
 
 export interface StatsTotals {
   traces: number;
@@ -279,10 +313,61 @@ export interface Stats {
 }
 
 export function getStats(range: StatsRange, service?: string): Promise<Stats> {
-  const q = new URLSearchParams({ range, tz: String(-new Date().getTimezoneOffset()) });
+  const q = new URLSearchParams({ range, tz: tzParam() });
   if (service) q.set("service", service);
   return get(`/api/stats?${q}`);
 }
+
+export type ScoreDirection = "higher" | "lower" | "none";
+
+export interface ScoreSummary {
+  name: string;
+  direction: ScoreDirection;
+  count: number;
+  /** Scores with a value; avg is their average, the share of true for booleans. */
+  values: number;
+  is_bool: boolean;
+  avg: number | null;
+  labels: { label: string; count: number }[];
+  other_labels: number;
+  previous: { count: number; avg: number | null };
+}
+
+export interface ScoreBucket {
+  t: number;
+  count: number;
+  values: number;
+  avg: number | null;
+  labels: Record<string, number>;
+  other: number;
+}
+
+export interface ScoreDetail extends ScoreSummary {
+  range: StatsRange;
+  bucket_ns: number;
+  /** 10th percentile of number values: the lowest 10% are at most this. */
+  p10: number | null;
+  series: ScoreBucket[];
+}
+
+/** has_scores: some exist on stored traces (of the project), maybe outside the window. */
+export function listScores(
+  range: StatsRange,
+  service?: string,
+): Promise<{ range: StatsRange; bucket_ns: number; scores: ScoreSummary[]; has_scores: boolean }> {
+  const q = new URLSearchParams({ range, tz: tzParam() });
+  if (service) q.set("service", service);
+  return get(`/api/scores?${q}`);
+}
+
+export function getScore(name: string, range: StatsRange, service?: string): Promise<ScoreDetail> {
+  const q = new URLSearchParams({ range, tz: tzParam() });
+  if (service) q.set("service", service);
+  return get(`/api/scores/${encodeURIComponent(name)}?${q}`);
+}
+
+export const setScoreDirection = (name: string, direction: ScoreDirection) =>
+  request<{ direction: ScoreDirection }>("PUT", `/api/scores/${encodeURIComponent(name)}/direction`, { direction });
 
 export const listServices = () => get<{ services: Service[] }>("/api/services").then((r) => r.services);
 

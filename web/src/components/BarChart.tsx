@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { StatsRange } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -11,8 +11,10 @@ export interface ChartSeries {
 export interface ChartPoint {
   /** Bucket start, ns. */
   t: number;
-  /** One value per series, stacked bottom-up in series order. */
+  /** One value per series, stacked bottom-up in series order. A single series may be negative. */
   values: number[];
+  /** The bucket has data even if its values are 0: a thin mark is drawn on the zero line. */
+  present?: boolean;
 }
 
 interface Props {
@@ -22,6 +24,8 @@ interface Props {
   bucketNs: number;
   format: (v: number) => string;
   height?: number;
+  /** More lines in the hover tooltip, under the values. */
+  tipExtra?: (p: ChartPoint) => ReactNode;
 }
 
 const M = { top: 8, right: 4, bottom: 20 };
@@ -30,7 +34,7 @@ const CHAR_W = 6.5;
 const GAP = 2; // surface gap between stacked segments
 
 /** Stacked bar chart over time, plain SVG. Hover shows the bucket's values. */
-export function BarChart({ data, series, range, bucketNs, format, height = 168 }: Props) {
+export function BarChart({ data, series, range, bucketNs, format, height = 168, tipExtra }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
@@ -44,16 +48,16 @@ export function BarChart({ data, series, range, bucketNs, format, height = 168 }
   }, []);
 
   const totals = data.map((d) => d.values.reduce((a, b) => a + b, 0));
-  const { max, ticks } = niceScale(Math.max(0, ...totals));
+  const { min, max, ticks } = niceScale(Math.min(0, ...totals), Math.max(0, ...totals));
   // The left margin fits the longest value label, such as $0.0025 or 1.5M.
   const left = Math.ceil(Math.max(28, ...ticks.map((t) => format(t).length * CHAR_W + 8)));
   const plotW = Math.max(0, width - left - M.right);
   const plotH = height - M.top - M.bottom;
   const band = data.length ? plotW / data.length : 0;
   const barW = Math.max(2, Math.min(band * 0.64, 28));
-  const y = (v: number) => M.top + plotH - (v / max) * plotH;
+  const y = (v: number) => M.top + plotH - ((v - min) / (max - min)) * plotH;
   const labelEvery = Math.max(1, Math.ceil(56 / Math.max(band, 1)));
-  const empty = totals.every((t) => t === 0);
+  const empty = data.every((d, i) => totals[i] === 0 && !d.present);
 
   const hovered = hover !== null ? data[hover] : undefined;
   const tipLeft = hover !== null ? left + hover * band + band / 2 : 0;
@@ -75,8 +79,14 @@ export function BarChart({ data, series, range, bucketNs, format, height = 168 }
             const x = left + i * band + (band - barW) / 2;
             let base = 0;
             const segs = d.values.map((v, k) => ({ v, k })).filter((s) => s.v > 0);
+            const neg = d.values.length === 1 && d.values[0] < 0 ? d.values[0] : 0;
+            const negH = neg ? y(neg) - y(0) : 0;
+            // A bucket with data but a bar too small to see gets a mark on the zero line.
+            const mark = d.present && segs.every((sg) => y(0) - y(sg.v) < 2) && negH < 2;
             return (
               <g key={d.t}>
+                {negH >= 0.5 && <path d={barPathDown(x, y(0), barW, negH, Math.min(4, barW / 2, negH))} fill={series[0].color} />}
+                {mark && <rect x={x} y={y(0) - 1} width={barW} height={2} rx={1} fill={series[0].color} />}
                 {segs.map((s, j) => {
                   const y0 = y(base);
                   base += s.v;
@@ -133,6 +143,7 @@ export function BarChart({ data, series, range, bucketNs, format, height = 168 }
               <span className="tabular">{format(hovered.values.reduce((a, b) => a + b, 0))}</span>
             </div>
           )}
+          {tipExtra?.(hovered)}
         </div>
       )}
     </div>
@@ -159,14 +170,25 @@ function barPath(x: number, y: number, w: number, h: number, r: number): string 
   return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
 }
 
-/** A max rounded up to a nice step, with 4 gridlines. */
-function niceScale(v: number): { max: number; ticks: number[] } {
-  if (v <= 0) return { max: 1, ticks: [0] };
-  const raw = v / 4;
+/** A bar hanging from the zero line, with only its bottom corners rounded. */
+function barPathDown(x: number, y: number, w: number, h: number, r: number): string {
+  return `M${x},${y}V${y + h - r}Q${x},${y + h} ${x + r},${y + h}H${x + w - r}Q${x + w},${y + h} ${x + w},${y + h - r}V${y}Z`;
+}
+
+/**
+ * Bounds rounded out to a nice step, with gridlines on the steps. From 0 up
+ * (the usual case), always 4 steps; with negative values, as many as needed.
+ */
+function niceScale(lo: number, hi: number): { min: number; max: number; ticks: number[] } {
+  if (hi - lo <= 0) return { min: 0, max: 1, ticks: [0] };
+  const raw = (hi - lo) / 4;
   const p = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw)!;
-  const ticks = [0, 1, 2, 3, 4].map((i) => +(i * step).toPrecision(6));
-  return { max: step * 4, ticks };
+  const min = lo < 0 ? Math.floor(lo / step) * step : 0;
+  const max = lo < 0 ? Math.max(Math.ceil(hi / step) * step, min + step) : step * 4;
+  const ticks: number[] = [];
+  for (let t = min; t <= max + step / 2; t += step) ticks.push(+t.toPrecision(6));
+  return { min, max, ticks };
 }
 
 const hourFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });

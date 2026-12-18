@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import { Loader2, Sparkles, Wrench, X } from "lucide-react";
+import { Gauge, Loader2, Sparkles, Wrench, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { CostText, KindIcon, Kbd, StatusCell } from "@/components/bits";
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { listTraces, type TraceSummary } from "@/lib/api";
 import { useLiveInterval } from "@/lib/prefs";
+import { conditionText, readCondition } from "@/lib/scores";
 import { cn, formatAbsolute, formatDuration, formatRelative, formatTokens } from "@/lib/utils";
 
 const col = createColumnHelper<TraceSummary>();
@@ -24,11 +25,13 @@ export function TracesPage() {
   const status = params.get("status") === "error" ? "error" : "";
   const tool = params.get("tool") ?? "";
   const toolFailed = tool !== "" && params.get("tool_failed") === "1";
+  const score = readCondition(params);
+  const scoreKey = score ? conditionText(score) : "";
   const live = useLiveInterval();
 
   const query = useInfiniteQuery({
-    queryKey: ["traces", service, status, tool, toolFailed],
-    queryFn: ({ pageParam }) => listTraces({ service, status, tool, toolFailed, cursor: pageParam }),
+    queryKey: ["traces", service, status, tool, toolFailed, scoreKey],
+    queryFn: ({ pageParam }) => listTraces({ service, status, tool, toolFailed, score, cursor: pageParam }),
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor || undefined,
     refetchInterval: live,
@@ -49,7 +52,7 @@ export function TracesPage() {
   }, [traces, query.data]);
   useEffect(() => {
     seen.current = null; // filters changed: what is listed is not "new"
-  }, [service, status, tool, toolFailed]);
+  }, [service, status, tool, toolFailed, scoreKey]);
 
   // Re-render every 15s so relative times stay current.
   const [now, setNow] = useState(Date.now());
@@ -189,7 +192,13 @@ export function TracesPage() {
     setParams(next);
   };
 
-  const noTracesAtAll = query.isSuccess && traces.length === 0 && !service && !status && !tool;
+  const clearScore = () => {
+    const next = new URLSearchParams(params);
+    for (const k of ["score", "lt", "lte", "gt", "gte", "eq", "label"]) next.delete(k);
+    setParams(next);
+  };
+
+  const noTracesAtAll = query.isSuccess && traces.length === 0 && !service && !status && !tool && !score;
 
   return (
     <>
@@ -221,6 +230,15 @@ export function TracesPage() {
               {toolFailed ? "Failed" : "Called"} <span className="font-mono">{tool}</span>
             </span>
             <button onClick={clearTool} aria-label="Remove tool filter" className="flex size-5 cursor-pointer items-center justify-center rounded text-muted hover:text-foreground">
+              <X className="size-3" />
+            </button>
+          </span>
+        )}
+        {score && (
+          <span className="ml-2 inline-flex h-6 min-w-0 items-center gap-1.5 rounded-md border bg-surface pr-0.5 pl-2 text-[12px]">
+            <Gauge className="size-3 shrink-0 text-muted" />
+            <span className="truncate font-mono">{conditionText(score)}</span>
+            <button onClick={clearScore} aria-label="Remove score filter" className="flex size-5 cursor-pointer items-center justify-center rounded text-muted hover:text-foreground">
               <X className="size-3" />
             </button>
           </span>

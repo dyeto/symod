@@ -85,6 +85,33 @@ agent.invoke({"messages": [...]}, config={"metadata": {"session_id": conversatio
 
 With OpenInference in any framework, wrap the call in `with using_session(conversation_id):` (from `openinference.instrumentation`). With plain OpenTelemetry, set the `session.id` attribute on the root span.
 
+### Scores
+
+A score is a mark your code puts on a trace: a user's thumbs down, a check, a test result. Send it to `POST /v1/scores` (with the API key when auth is on):
+
+```python
+from opentelemetry import trace
+import requests
+
+# Inside the traced call. Keep the ID to score later, e.g. when the user answers.
+trace_id = format(trace.get_current_span().get_span_context().trace_id, "032x")
+
+requests.post(
+    "http://localhost:8338/v1/scores",
+    headers={"Authorization": "Bearer smd_..."},  # when auth is on
+    json={"trace_id": trace_id, "name": "user_feedback", "value": False, "source": "human"},
+)
+```
+
+- `value` is a number (`4`, `0.82`) or a boolean; `label` is a short text (`"pass"`, `"off_topic"`). Give one or both.
+- Optional: `span_id` to score one span, `explanation`, and `source` (`code`, the default, `human` or `llm`).
+- Send `{"scores": [...]}` for up to 1000 at once; one invalid score refuses the whole batch, with its `index` in the error.
+- Sending the same `name` again on the same trace (or span) replaces the score. A score may arrive before its trace.
+- A name holds numbers or booleans, set by its first value. `DELETE /v1/scores` with `trace_id`, `span_id` if any, and `name` removes one.
+- Send scores from your back end: the API key also accepts traces, so it must not be in a web page.
+
+Scores show on the trace, filter the trace list, and the Scores page shows each one over time: the average (or share of true) and the labels, with the change against the previous period. Set there whether higher or lower is better, to color the changes.
+
 ## Configuration
 
 Environment variables only:
