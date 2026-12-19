@@ -12,7 +12,7 @@ import { ComparePage, ExperimentPage, ExperimentsPage } from "./pages/Experiment
 import { ScorePage, ScoresPage } from "./pages/ScoresPage";
 import { SessionPage } from "./pages/SessionPage";
 import { SessionsPage } from "./pages/SessionsPage";
-import { ApiKeySettings, PreferencesSettings, ProfileSettings, SettingsIndex, SettingsLayout } from "./pages/SettingsPage";
+import { ApiKeySettings, PreferencesSettings, ProfileSettings, SettingsIndex, SettingsLayout, UserSettings } from "./pages/SettingsPage";
 import { TracePage } from "./pages/TracePage";
 import { TracesPage } from "./pages/TracesPage";
 
@@ -56,6 +56,7 @@ createRoot(document.getElementById("root")!).render(
                   <Route index element={<SettingsIndex />} />
                   <Route path="profile" element={<ProfileSettings />} />
                   <Route path="api-keys" element={<ApiKeySettings />} />
+                  <Route path="users" element={<UserSettings />} />
                   <Route path="preferences" element={<PreferencesSettings />} />
                 </Route>
                 <Route path="*" element={<Navigate to="/dashboard" replace />} />

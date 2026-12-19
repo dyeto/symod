@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { getAuthStatus, UNAUTHORIZED_EVENT, type AuthStatus } from "./api";
+import { getAuthStatus, UNAUTHORIZED_EVENT, type AuthStatus, type Role } from "./api";
 
 /** The auth status: whether auth is on, whether setup is needed, and who is logged in. */
 export function useAuth() {
@@ -13,6 +13,12 @@ export function useAuth() {
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, [qc]);
   return query;
+}
+
+/** The role of the logged-in account; admin when auth is off (no accounts, nothing restricted). */
+export function useRole(): Role {
+  const auth = useAuth().data;
+  return auth?.enabled && auth.user ? auth.user.role : "admin";
 }
 
 /** Call after login, setup or logout. */

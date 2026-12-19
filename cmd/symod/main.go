@@ -127,13 +127,16 @@ func isLoopback(host string) bool {
 
 const usage = `usage:
   symod                                 run the server (configured with SYMOD_* environment variables)
-  symod user add <username> [-g]            create an account (every account is an admin)
-  symod user set-password <username> [-g]   change a password and log the account out everywhere
-  symod user list                           list the accounts
-  symod user delete <username>              delete an account (not the last one)
+  symod user add <username> --role <role> [-g]  create an account
+  symod user set-password <username> [-g]       change a password and log the account out everywhere
+  symod user list                               list the accounts
+  symod user delete <username>                  delete an account (not the only active admin)
 
+Roles: viewer (reads everything, changes nothing), member (also creates API
+keys and revokes its own, changes settings), admin (also manages every key and
+account).
 The password is asked twice in a terminal (docker exec -it), or read from
-standard input otherwise (echo "$PW" | docker exec -i <container> symod user add alice).
+standard input otherwise (echo "$PW" | docker exec -i <container> symod user add alice --role member).
 With -g (--generate), a random password is generated and printed once.`
 
 // command runs a subcommand.
@@ -150,19 +153,32 @@ func command(args []string) error {
 }
 
 func userCommand(args []string) error {
-	// -g / --generate, anywhere after the subcommand.
-	generate := false
+	// -g / --generate and --role, anywhere after the subcommand.
+	generate, role, hasRole := false, "", false
 	rest := args[:0:0]
-	for _, a := range args {
-		if a == "-g" || a == "--generate" {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-g" || a == "--generate":
 			generate = true
-			continue
+		case a == "--role" || a == "-r":
+			if i+1 >= len(args) {
+				return errors.New("--role needs a value: viewer, member or admin")
+			}
+			role, hasRole = args[i+1], true
+			i++
+		case strings.HasPrefix(a, "--role="):
+			role, hasRole = strings.TrimPrefix(a, "--role="), true
+		default:
+			rest = append(rest, a)
 		}
-		rest = append(rest, a)
 	}
 	args = rest
-	if len(args) == 0 || generate && args[0] != "add" && args[0] != "set-password" {
+	if len(args) == 0 || generate && args[0] != "add" && args[0] != "set-password" || hasRole && args[0] != "add" {
 		return errors.New(usage)
+	}
+	if args[0] == "add" && !store.ValidRole(role) {
+		return errors.New("choose the role with --role viewer, --role member or --role admin")
 	}
 	need := 2
 	if args[0] == "list" {
@@ -184,10 +200,10 @@ func userCommand(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := auth.AddUser(ctx, st, args[1], pw); err != nil {
+		if err := auth.AddUser(ctx, st, args[1], pw, role); err != nil {
 			return err
 		}
-		fmt.Printf("Account %s created. They can change the password in Settings → Profile.\n", args[1])
+		fmt.Printf("Account %s created (%s). They can change the password in Settings → Profile.\n", args[1], role)
 		printGenerated(generate, pw)
 	case "set-password":
 		pw, err := password(generate)
@@ -214,9 +230,14 @@ func userCommand(args []string) error {
 			return nil
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "USERNAME\tNAME\tCREATED")
+		fmt.Fprintln(w, "USERNAME\tNAME\tROLE\tCREATED\t")
 		for _, u := range users {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", u.Username, u.Name, time.Unix(0, u.CreatedAt).UTC().Format("2006-01-02 15:04 UTC"))
+			state := ""
+			if u.Disabled {
+				state = "disabled"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", u.Username, u.Name, u.Role,
+				time.Unix(0, u.CreatedAt).UTC().Format("2006-01-02 15:04 UTC"), state)
 		}
 		return w.Flush()
 	default:

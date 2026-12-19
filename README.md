@@ -231,21 +231,23 @@ symod.register()  # reads SYMOD_BASE_URL, SYMOD_API_KEY and SYMOD_PROJECT
 
 Without the SDK, send it with your exporter: `export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20smd_…"`, or in Python `OTLPSpanExporter(endpoint, headers={"Authorization": "Bearer smd_…"})`. symod also accepts the `x-api-key` header. To set a key without the UI, use `SYMOD_INGEST_KEY` (at least 20 characters); it works alongside the keys created in Settings.
 
-**Accounts** are managed on the server, with Docker through `docker exec` (every account is an admin):
+**Accounts** have a role: a **viewer** reads everything and changes nothing; a **member** also creates API keys, revokes its own and changes settings (a score's direction); an **admin** also manages every key and account. Admins manage accounts in Settings → Users: add one (its password is generated and shown once), change its role, reset its password (a new one, shown once; the account is logged out everywhere), disable or delete it. An admin cannot change its own role, disable or delete itself, and the last active admin stays. The API keys of a disabled or deleted account keep working.
+
+On the server, with Docker through `docker exec`:
 
 ```
-docker exec -it <container> symod user add alice              # asks for the password twice
-docker exec <container> symod user add bob -g                 # -g: generates one and prints it once
+docker exec -it <container> symod user add alice --role member   # asks for the password twice
+docker exec <container> symod user add bob --role viewer -g      # -g: generates one and prints it once
 docker exec -it <container> symod user set-password alice     # also for a forgotten password; logs out everywhere
 docker exec <container> symod user list
-docker exec <container> symod user delete bob                 # not the last account; its API keys keep working
+docker exec <container> symod user delete bob                 # not the last active admin; its API keys keep working
 ```
 
-Without a terminal, the password is read from standard input: `echo "$PW" | docker exec -i <container> symod user add alice`.
+`--role` (`viewer`, `member` or `admin`) is required. Without a terminal, the password is read from standard input: `echo "$PW" | docker exec -i <container> symod user add alice --role member`.
 
 **Passwords** are hashed with argon2id and must have at least 10 characters. Session cookies are `HttpOnly` and `SameSite=Lax`, and `Secure` behind HTTPS (directly or through a proxy that sets `X-Forwarded-Proto`). State-changing API calls must be same-origin JSON.
 
-**Coming soon:** user management in the UI, and single sign-on (SSO).
+**Coming soon:** single sign-on (SSO).
 
 symod sends no telemetry and makes no outbound connections.
 
