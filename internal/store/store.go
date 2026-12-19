@@ -323,7 +323,10 @@ type ListFilter struct {
 	// Experiment keeps the traces of an experiment; with Item, of one item.
 	Experiment string
 	Item       string
-	Limit      int
+	// Query keeps the traces whose name, session or model contains it (case
+	// ignored), or whose ID starts with it.
+	Query string
+	Limit int
 	// Cursor continues after the last row of the previous page: "<start_ns>:<trace_id>".
 	Cursor string
 }
@@ -363,6 +366,12 @@ func (s *Store) ListTraces(ctx context.Context, f ListFilter) ([]TraceSummary, s
 			args = append(args, f.Item)
 		}
 	}
+	if q := strings.TrimSpace(f.Query); q != "" {
+		like := "%" + escapeLike(q) + "%"
+		where = append(where, `(name LIKE ? ESCAPE '\' OR session_id LIKE ? ESCAPE '\' OR model LIKE ? ESCAPE '\'
+			OR trace_id LIKE ? ESCAPE '\')`)
+		args = append(args, like, like, like, escapeLike(strings.ToLower(q))+"%")
+	}
 	if f.Cursor != "" {
 		ns, id, ok := strings.Cut(f.Cursor, ":")
 		if !ok {
@@ -401,6 +410,11 @@ func (s *Store) ListTraces(ctx context.Context, f ListFilter) ([]TraceSummary, s
 		next = fmt.Sprintf("%d:%s", last.StartNs, last.TraceID)
 	}
 	return out, next, nil
+}
+
+// escapeLike escapes the LIKE wildcards of s, for ESCAPE '\'.
+func escapeLike(s string) string {
+	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(s)
 }
 
 // GetTrace returns a trace summary and all its spans with payloads, ordered by start time.

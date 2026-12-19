@@ -113,6 +113,7 @@ func (h *handlers) listTraces(w http.ResponseWriter, r *http.Request) {
 		Score:      score,
 		Experiment: q.Get("experiment"),
 		Item:       q.Get("item"),
+		Query:      q.Get("q"),
 		Limit:      limit,
 		Cursor:     q.Get("cursor"),
 	})

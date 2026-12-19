@@ -169,6 +169,8 @@ export interface ListParams {
   /** Traces of an experiment; with item, of one item. */
   experiment?: string;
   item?: string;
+  /** Name, session or model containing it, or trace ID starting with it. */
+  q?: string;
   cursor?: string;
   limit?: number;
 }
@@ -194,6 +196,7 @@ export function listTraces(p: ListParams): Promise<TraceList> {
   }
   if (p.experiment) q.set("experiment", p.experiment);
   if (p.experiment && p.item) q.set("item", p.item);
+  if (p.q) q.set("q", p.q);
   if (p.cursor) q.set("cursor", p.cursor);
   q.set("limit", String(p.limit ?? 50));
   return get(`/api/traces?${q}`);
