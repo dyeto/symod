@@ -301,18 +301,32 @@ type ExperimentItem struct {
 	Scores []Score `json:"scores"`
 }
 
-// ExperimentDetail is one experiment with its items.
+// ExperimentDetail is one experiment with a page of its items.
 type ExperimentDetail struct {
 	Experiment ExperimentSummary `json:"experiment"`
-	Items      []ExperimentItem  `json:"items"`
+	// Matched counts the items that match the search (all of them without
+	// one); Items holds the first Limit of them in the order asked.
+	Matched int              `json:"matched"`
+	Items   []ExperimentItem `json:"items"`
 	// Unassigned are the experiment's traces without an item ID, newest
 	// first (up to MaxUnassigned); UnassignedCount counts them all.
 	Unassigned      []TraceSummary `json:"unassigned"`
 	UnassignedCount int64          `json:"unassigned_count"`
 }
 
-// MaxItems caps the items GetExperiment returns; the summary counts them all.
-const MaxItems = 10000
+// ItemOptions selects the items GetExperiment returns.
+type ItemOptions struct {
+	// Sort is "item" (default, "q2" before "q10"), "duration", "cost",
+	// "status" (errors first) or "score:<name>" (by value, else by label;
+	// items without the score last).
+	Sort string
+	// Desc flips the order.
+	Desc bool
+	// Limit is how many items to return (default 50, at most 500).
+	Limit int
+	// Query keeps the item IDs that contain it (case ignored).
+	Query string
+}
 
 // MaxUnassigned caps the traces without an item GetExperiment lists.
 const MaxUnassigned = 100
@@ -320,105 +334,44 @@ const MaxUnassigned = 100
 // itemTextMax caps an item's input and output, in characters.
 const itemTextMax = 500
 
-// GetExperiment returns an experiment and its items, by item ID. It returns
-// sql.ErrNoRows if no trace has this experiment name.
-func (s *Store) GetExperiment(ctx context.Context, name string) (*ExperimentDetail, error) {
+// GetExperiment returns an experiment and a page of its items. The summary
+// covers every item: ranking loads only each item's latest trace and score
+// values, and the texts and full scores are read for the returned page
+// only. It returns sql.ErrNoRows if no trace has this experiment name.
+func (s *Store) GetExperiment(ctx context.Context, name string, o ItemOptions) (*ExperimentDetail, error) {
 	if name == "" {
 		return nil, sql.ErrNoRows
 	}
-	e, err := scanExperiment(s.db.QueryRowContext(ctx,
-		`SELECT `+experimentCols+` FROM traces WHERE experiment = ? GROUP BY experiment`, name))
+	if o.Limit <= 0 || o.Limit > 500 {
+		o.Limit = 50
+	}
+	e, err := s.experimentSummary(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	exps := []ExperimentSummary{e}
-	if err := s.fillExperiments(ctx, exps, ""); err != nil {
-		return nil, err
-	}
-	d := &ExperimentDetail{Experiment: exps[0], Items: []ExperimentItem{}, Unassigned: []TraceSummary{}}
+	d := &ExperimentDetail{Experiment: *e, Items: []ExperimentItem{}, Unassigned: []TraceSummary{}}
 
-	latest, largs := latestItems([]string{name}, "")
-	var cols []string
-	for _, c := range strings.Split(traceCols, ",") {
-		cols = append(cols, "t."+strings.TrimSpace(c))
-	}
-	rows, err := s.db.QueryContext(ctx, `WITH latest AS (`+latest+`)
-		SELECT l.runs, `+strings.Join(cols, ", ")+` FROM latest l JOIN traces t ON t.trace_id = l.trace_id
-		ORDER BY t.item LIMIT ?`, append(largs, MaxItems)...)
+	all, err := s.lightItems(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	byTrace := map[string]*ExperimentItem{}
-	for rows.Next() {
-		var it ExperimentItem
-		if err := scanTrace(rows, &it.Trace, &it.Runs); err != nil {
-			rows.Close()
-			return nil, err
+	q := strings.ToLower(strings.TrimSpace(o.Query))
+	var items []*lightItem
+	for id, it := range all {
+		if q == "" || strings.Contains(strings.ToLower(id), q) {
+			items = append(items, it)
 		}
-		it.Item, it.Scores = it.Trace.Item, []Score{}
-		d.Items = append(d.Items, it)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
+	d.Matched = len(items)
+	sortItems(items, o)
+	for i := 0; i < len(items) && i < o.Limit; i++ {
+		d.Items = append(d.Items, items[i].ExperimentItem)
 	}
+	page := make([]*ExperimentItem, len(d.Items))
 	for i := range d.Items {
-		byTrace[d.Items[i].Trace.TraceID] = &d.Items[i]
+		page[i] = &d.Items[i]
 	}
-
-	// Input and output: the root span's, else those of the earliest span
-	// that has them (an instrumented framework under a plain item span).
-	rows, err = s.db.QueryContext(ctx, `WITH latest AS (`+latest+`)
-		SELECT s.trace_id, s.parent_id = '' AS root,
-			COALESCE(substr(json_extract(p.data, '$.input'), 1, ?), ''),
-			COALESCE(substr(json_extract(p.data, '$.output'), 1, ?), '')
-		FROM latest l JOIN spans s ON s.trace_id = l.trace_id
-		JOIN payloads p ON p.trace_id = s.trace_id AND p.span_id = s.span_id
-		WHERE s.kind != 'llm' AND (json_extract(p.data, '$.input') != '' OR json_extract(p.data, '$.output') != '')
-		ORDER BY s.trace_id, root DESC, s.start_ns`, append(append([]any{}, largs...), itemTextMax+1, itemTextMax+1)...)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var id, in, out string
-		var root bool
-		if err := rows.Scan(&id, &root, &in, &out); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if it := byTrace[id]; it != nil {
-			if it.Input == "" {
-				it.Input = cutText(in)
-			}
-			if it.Output == "" {
-				it.Output = cutText(out)
-			}
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	rows, err = s.db.QueryContext(ctx, `WITH latest AS (`+latest+`)
-		SELECT sc.target, `+scoreCols+` FROM latest l JOIN scores sc ON sc.scope = 'trace' AND sc.target = l.trace_id
-		ORDER BY sc.target, sc.name`, largs...)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var target string
-		sc, err := scanScore(rows, &target)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if it := byTrace[target]; it != nil {
-			it.Scores = append(it.Scores, sc)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	if err := s.fillItemTexts(ctx, page, itemTextMax, true); err != nil {
 		return nil, err
 	}
 
@@ -427,7 +380,7 @@ func (s *Store) GetExperiment(ctx context.Context, name string) (*ExperimentDeta
 		return nil, err
 	}
 	if d.UnassignedCount > 0 {
-		rows, err = s.db.QueryContext(ctx, `SELECT `+traceCols+` FROM traces WHERE experiment = ? AND item = ''
+		rows, err := s.db.QueryContext(ctx, `SELECT `+traceCols+` FROM traces WHERE experiment = ? AND item = ''
 			ORDER BY start_ns DESC, trace_id DESC LIMIT ?`, name, MaxUnassigned)
 		if err != nil {
 			return nil, err
@@ -447,127 +400,85 @@ func (s *Store) GetExperiment(ctx context.Context, name string) (*ExperimentDeta
 	return d, nil
 }
 
-// cutText cuts s to itemTextMax characters, marking the cut.
-func cutText(s string) string {
+// sortItems orders an experiment's items as asked; ties by item ID.
+func sortItems(items []*lightItem, o ItemOptions) {
+	score := strings.TrimPrefix(o.Sort, "score:")
+	byScore := strings.HasPrefix(o.Sort, "score:")
+	// cmp returns <0, 0 or >0 for a before b in ascending order.
+	cmp := func(a, b *lightItem) int {
+		num := func(x, y float64) int {
+			switch {
+			case x < y:
+				return -1
+			case x > y:
+				return 1
+			}
+			return 0
+		}
+		switch {
+		case o.Sort == "duration":
+			return num(float64(a.Trace.EndNs-a.Trace.StartNs), float64(b.Trace.EndNs-b.Trace.StartNs))
+		case o.Sort == "cost":
+			return num(a.Trace.Cost, b.Trace.Cost)
+		case o.Sort == "status":
+			// Errors first when ascending.
+			return num(statusRank(a.Trace.Status), statusRank(b.Trace.Status))
+		case byScore:
+			va, okA := a.values[score]
+			vb, okB := b.values[score]
+			if okA && okB {
+				return num(va, vb)
+			}
+			return strings.Compare(a.labels[score], b.labels[score])
+		}
+		return 0
+	}
+	has := func(it *lightItem) bool {
+		_, v := it.values[score]
+		_, l := it.labels[score]
+		return v || l
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if byScore && has(a) != has(b) {
+			return has(a) // without the score: last, both ways
+		}
+		if c := cmp(a, b); c != 0 {
+			return (c < 0) != o.Desc
+		}
+		if o.Sort == "" || o.Sort == "item" {
+			return naturalLess(a.Item, b.Item) != o.Desc
+		}
+		return naturalLess(a.Item, b.Item)
+	})
+}
+
+func statusRank(s string) float64 {
+	if s == "error" {
+		return 0
+	}
+	return 1
+}
+
+// experimentSummary returns one experiment's summary, or sql.ErrNoRows.
+func (s *Store) experimentSummary(ctx context.Context, name string) (*ExperimentSummary, error) {
+	e, err := scanExperiment(s.db.QueryRowContext(ctx,
+		`SELECT `+experimentCols+` FROM traces WHERE experiment = ? GROUP BY experiment`, name))
+	if err != nil {
+		return nil, err
+	}
+	exps := []ExperimentSummary{e}
+	if err := s.fillExperiments(ctx, exps, ""); err != nil {
+		return nil, err
+	}
+	return &exps[0], nil
+}
+
+// cutTo cuts s to n characters, marking the cut.
+func cutTo(s string, n int) string {
 	r := []rune(s)
-	if len(r) <= itemTextMax {
+	if len(r) <= n {
 		return s
 	}
-	return string(r[:itemTextMax]) + "…"
-}
-
-// ExperimentComparison compares two experiments item by item.
-type ExperimentComparison struct {
-	A ExperimentSummary `json:"a"`
-	B ExperimentSummary `json:"b"`
-	// Items are the items in both, by item ID.
-	Items []ItemPair `json:"items"`
-	// OnlyA and OnlyB are the items in one experiment only.
-	OnlyA []ExperimentItem `json:"only_a"`
-	OnlyB []ExperimentItem `json:"only_b"`
-	// Changes count, per item score name, the items whose value got better,
-	// worse or stayed the same from A to B, by the name's direction. For
-	// direction "none", Changed counts the items whose value changed.
-	Changes []ScoreChange `json:"changes"`
-}
-
-// ItemPair is one item in both experiments.
-type ItemPair struct {
-	Item string         `json:"item"`
-	A    ExperimentItem `json:"a"`
-	B    ExperimentItem `json:"b"`
-}
-
-// ScoreChange counts the changes of one score name between two experiments.
-type ScoreChange struct {
-	Name      string `json:"name"`
-	Direction string `json:"direction"`
-	Better    int    `json:"better"`
-	Worse     int    `json:"worse"`
-	Same      int    `json:"same"`
-	Changed   int    `json:"changed"`
-}
-
-// CompareExperiments compares a and b. It returns sql.ErrNoRows if either
-// does not exist.
-func (s *Store) CompareExperiments(ctx context.Context, a, b string) (*ExperimentComparison, error) {
-	da, err := s.GetExperiment(ctx, a)
-	if err != nil {
-		return nil, err
-	}
-	db, err := s.GetExperiment(ctx, b)
-	if err != nil {
-		return nil, err
-	}
-	directions, err := s.ScoreDirections(ctx)
-	if err != nil {
-		return nil, err
-	}
-	c := &ExperimentComparison{A: da.Experiment, B: db.Experiment, Items: []ItemPair{},
-		OnlyA: []ExperimentItem{}, OnlyB: []ExperimentItem{}, Changes: []ScoreChange{}}
-	inB := map[string]ExperimentItem{}
-	for _, it := range db.Items {
-		inB[it.Item] = it
-	}
-	changes := map[string]*ScoreChange{}
-	for _, ia := range da.Items {
-		ib, ok := inB[ia.Item]
-		if !ok {
-			c.OnlyA = append(c.OnlyA, ia)
-			continue
-		}
-		delete(inB, ia.Item)
-		c.Items = append(c.Items, ItemPair{Item: ia.Item, A: ia, B: ib})
-		for _, sa := range ia.Scores {
-			va, ok := numeric(sa.Value)
-			if !ok {
-				continue
-			}
-			for _, sb := range ib.Scores {
-				vb, ok := numeric(sb.Value)
-				if sb.Name != sa.Name || !ok {
-					continue
-				}
-				ch := changes[sa.Name]
-				if ch == nil {
-					ch = &ScoreChange{Name: sa.Name, Direction: directionOf(directions, sa.Name)}
-					changes[sa.Name] = ch
-				}
-				switch {
-				case va == vb:
-					ch.Same++
-				case ch.Direction == DirectionNone:
-					ch.Changed++
-				case (vb > va) == (ch.Direction == DirectionHigher):
-					ch.Better++
-				default:
-					ch.Worse++
-				}
-			}
-		}
-	}
-	for _, it := range db.Items {
-		if _, ok := inB[it.Item]; ok {
-			c.OnlyB = append(c.OnlyB, it)
-		}
-	}
-	for _, ch := range changes {
-		c.Changes = append(c.Changes, *ch)
-	}
-	sort.Slice(c.Changes, func(i, j int) bool { return c.Changes[i].Name < c.Changes[j].Name })
-	return c, nil
-}
-
-// numeric reads a score value as a number: booleans are 1 and 0.
-func numeric(v any) (float64, bool) {
-	switch x := v.(type) {
-	case float64:
-		return x, true
-	case bool:
-		if x {
-			return 1, true
-		}
-		return 0, true
-	}
-	return 0, false
+	return string(r[:n]) + "…"
 }

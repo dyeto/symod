@@ -74,7 +74,7 @@ The server stores no datasets and runs nothing. A small Python SDK (`sdk/python/
 - `GET /api/scores?range=24h|7d|30d&tz=&service=`: one row per score name of trace and span scores (experiment scores live on the Experiments pages): direction, count, value summary and label summary (the 10 most frequent labels, then "other"), the same on the previous window, and a series in the dashboard's buckets. Window by the trace's start time, as the dashboard; scores whose trace has not arrived are left out.
 - `PUT /api/scores/{name}/direction`.
 - Experiments: list (most recent first: name, project, first and last start, traces, items, errors, cost, p50/p95 duration, the experiment's own scores, the summary of every item score), one experiment (totals, its own scores, one row per item with its latest trace and its scores, the traces without an item), and the comparison of two (totals and experiment scores side by side, one row per item present in both, items present in only one listed apart, improvements and regressions counted per score).
-  Routes: `GET /api/experiments?service=&cursor=`, `GET /api/experiments/{name}`, `GET /api/experiments/compare?a=&b=`. Also `experiment=<name>` on `GET /api/traces`.
+  Routes: `GET /api/experiments?service=&cursor=`, `GET /api/experiments/{name}`, `GET /api/experiments/compare?a=&b=` (later: `sort`, `reverse`, `limit`, `q`, `only_limit`; only the most different items are returned). Also `experiment=<name>` on `GET /api/traces`.
 
 ## UI
 
@@ -89,7 +89,7 @@ The server stores no datasets and runs nothing. A small Python SDK (`sdk/python/
 
 Package `symod` (free on PyPI, checked 2026-12-18), its own version and tags `py-vX.Y.Z` (the `v*` tags publish the Docker images). Depends on `opentelemetry-sdk`, `opentelemetry-exporter-otlp-proto-http` and `openinference-instrumentation`; each framework instrumentation is an extra (`symod[langchain]`, `symod[openai]`). Python 3.10+, the minimum of `opentelemetry-sdk` and the OpenInference instrumentations (checked on PyPI 2026-12-18; the LangChain extra needs 3.11 through `langchain-core`).
 
-- `symod.register(endpoint=None, api_key=None, project=None, auto_instrument=True, batch=True) -> TracerProvider`: sets an OTLP/HTTP exporter to `<endpoint>/v1/traces` with `Authorization: Bearer <api_key>`, `service.name = project`, and turns on the installed OpenInference instrumentations. Reads `SYMOD_ENDPOINT`, `SYMOD_API_KEY`, `SYMOD_PROJECT` when not given. Modeled on Phoenix's `phoenix.otel.register(endpoint, project_name, headers, batch, auto_instrument, api_key)`, which also reads its settings from environment variables and returns the tracer provider.
+- `symod.register(base_url=None, api_key=None, project=None, auto_instrument=True, batch=True) -> TracerProvider`: sets an OTLP/HTTP exporter to `<base_url>/v1/traces` with `Authorization: Bearer <api_key>`, `service.name = project`, and turns on the installed OpenInference instrumentations. Reads `SYMOD_BASE_URL`, `SYMOD_API_KEY`, `SYMOD_PROJECT` when not given. Modeled on Phoenix's `phoenix.otel.register(endpoint, project_name, headers, batch, auto_instrument, api_key)`, which also reads its settings from environment variables and returns the tracer provider.
 - `symod.score(name, value=None, label=None, explanation=None, source="code", trace_id=None, span_id=None, experiment=None, session_id=None)`: sends one score; without a target, the current trace. For feedback later, `symod.current_trace_id()` gives the ID to keep.
 - `symod.run_experiment(name, data, task, scorers=(), experiment_scorers=(), max_concurrency=4, metadata=None)`:
   - `data`: a list of dicts; an item's ID is its `id` key, else a hash of its `input` computed by the SDK (stable because it is the dataset's own input, not what the framework builds from it).
@@ -104,7 +104,7 @@ Package `symod` (free on PyPI, checked 2026-12-18), its own version and tags `py
 
 ```python
 import symod
-symod.register(endpoint="http://localhost:8338", api_key="smd_...", project="travel-agent")
+symod.register(base_url="http://localhost:8338", api_key="smd_...", project="travel-agent")
 
 symod.run_experiment("prompt-v2-2026-12-18", data=questions, task=lambda ex: agent.invoke(ex["input"]),
                      scorers=[has_sources, correctness], experiment_scorers=[f1])

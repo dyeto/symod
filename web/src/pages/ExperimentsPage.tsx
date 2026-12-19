@@ -1,19 +1,21 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowDown, ArrowDownRight, ArrowLeft, ArrowUp, ArrowUpRight, ChevronRight, FlaskConical, Loader2 } from "lucide-react";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { AlertCircle, ArrowDown, ArrowDownRight, ArrowLeft, ArrowUp, ArrowLeftRight, ArrowUpRight, ChevronRight, FlaskConical, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { CostText, StatusCell } from "@/components/bits";
-import { Card, Empty, nameCell, tableCls, td, th } from "@/components/dash";
+import { Card, Empty, nameCell, tableCls, td, th, ViewToggle } from "@/components/dash";
 import { Code } from "@/components/EmptyState";
 import { TopBar } from "@/components/Layout";
 import { ScoreChips } from "@/components/ScoreChips";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
   ApiError,
   compareExperiments,
   getExperiment,
   listExperiments,
+  type ExperimentDetail,
   type ExperimentItem,
   type ExperimentSummary,
   type ItemScoreSummary,
@@ -246,6 +248,13 @@ for item in dataset:
             A score for the whole experiment (an F1, a pass rate) goes to the same endpoint with{" "}
             <code className="font-mono text-foreground">{`"experiment": experiment`}</code> instead of <code className="font-mono text-foreground">trace_id</code>.
           </li>
+          <li>
+            The Python SDK does all of it in one call, scorers included:{" "}
+            <a className="text-accent hover:underline" href="https://github.com/dyeto/symod/tree/main/sdk/python" target="_blank" rel="noreferrer">
+              symod.run_experiment
+            </a>
+            .
+          </li>
           <li>Run an item again under the same experiment and the latest trace counts; every run counts in cost and errors.</li>
         </ul>
       </div>
@@ -273,10 +282,16 @@ export function ExperimentPage() {
   const name = useParams()["*"] ?? "";
   const [params] = useSearchParams();
   const service = params.get("service");
-  const { data, error } = useQuery({
-    queryKey: ["experiment", name],
-    queryFn: () => getExperiment(name),
+  // The items are sorted, searched and paged on the server.
+  const { sort, by } = useSort("item");
+  const [q, setQ] = useState("");
+  const [limit, setLimit] = useState(ITEM_PAGE);
+  useEffect(() => setLimit(ITEM_PAGE), [sort, q, name]);
+  const { data, error, isFetching } = useQuery({
+    queryKey: ["experiment", name, sort.key, sort.dir, q, limit],
+    queryFn: () => getExperiment(name, { sort: sort.key, desc: sort.dir === "desc", limit, q }),
     refetchInterval: useLiveInterval(10_000),
+    placeholderData: keepPreviousData,
     retry: (n, err) => !notFound(err) && n < 2,
   });
   return (
@@ -305,7 +320,16 @@ export function ExperimentPage() {
               </div>
             )}
             {data.experiment.item_scores.length > 0 && <ItemScores scores={data.experiment.item_scores} />}
-            <ItemsCard items={data.items} total={data.experiment.items} name={name} />
+            <ItemsCard
+              d={data}
+              name={name}
+              sort={sort}
+              by={by}
+              q={q}
+              onQuery={setQ}
+              loading={isFetching}
+              onMore={() => setLimit((n) => n + ITEM_PAGE)}
+            />
             {data.unassigned_count > 0 && <Unassigned traces={data.unassigned} count={data.unassigned_count} name={name} />}
           </div>
         )}
@@ -388,18 +412,6 @@ function useSort(initial: string) {
   return { sort, by };
 }
 
-/** Sorts rows by a value; missing values go last whatever the direction. */
-function sortRows<T>(rows: T[], value: (r: T) => string | number | undefined, dir: SortDir): T[] {
-  const coll = new Intl.Collator(undefined, { numeric: true });
-  return [...rows].sort((a, b) => {
-    const x = value(a);
-    const y = value(b);
-    if (x === undefined || y === undefined) return x === y ? 0 : x === undefined ? 1 : -1;
-    const c = typeof x === "number" && typeof y === "number" ? x - y : coll.compare(String(x), String(y));
-    return dir === "asc" ? c : -c;
-  });
-}
-
 function SortTh({ k, sort, by, className, children }: { k: string; sort: { key: string; dir: SortDir }; by: (k: string) => void; className?: string; children: ReactNode }) {
   const active = sort.key === k;
   const Icon = sort.dir === "asc" ? ArrowUp : ArrowDown;
@@ -430,25 +442,70 @@ function ScoreCell({ s }: { s?: Score }) {
   return s.explanation ? <Tooltip content={<span className="whitespace-pre-wrap">{s.explanation}</span>}>{text}</Tooltip> : text;
 }
 
-function ItemsCard({ items, total, name }: { items: ExperimentItem[]; total: number; name: string }) {
+const ITEM_PAGE = 50;
+
+function ItemsCard({
+  d,
+  name,
+  sort,
+  by,
+  q,
+  onQuery,
+  loading,
+  onMore,
+}: {
+  d: ExperimentDetail;
+  name: string;
+  sort: { key: string; dir: SortDir };
+  by: (k: string) => void;
+  q: string;
+  onQuery: (q: string) => void;
+  loading: boolean;
+  onMore: () => void;
+}) {
   const navigate = useNavigate();
-  const names = useMemo(() => scoreNames(items.map((i) => i.scores)), [items]);
-  const { sort, by } = useSort("item");
-  const rows = useMemo(() => {
-    const value = (it: ExperimentItem): string | number | undefined => {
-      if (sort.key === "item") return it.item;
-      if (sort.key === "duration") return it.trace.end_ns - it.trace.start_ns;
-      if (sort.key === "cost") return it.trace.cost;
-      if (sort.key === "status") return it.trace.status;
-      const s = it.scores.find((x) => x.name === sort.key.slice(6));
-      return scoreNumber(s) ?? s?.label;
-    };
-    return sortRows(items, value, sort.dir);
-  }, [items, sort]);
+  const items = d.items;
+  const total = d.experiment.items;
+  // Every item score's name, not only those on this page.
+  const names = useMemo(() => [...new Set(d.experiment.item_scores.map((s) => s.name))].sort(), [d.experiment.item_scores]);
+
+  // The search box updates the query once typing pauses.
+  const [text, setText] = useState(q);
+  useEffect(() => {
+    if (text.trim() === q) return;
+    const id = setTimeout(() => onQuery(text.trim()), 300);
+    return () => clearTimeout(id);
+  }, [text, q, onQuery]);
+
   return (
-    <Card title={`Items ${total.toLocaleString()}`} right={items.length < total && <span className="text-[12px] text-muted">First {items.length.toLocaleString()}</span>}>
-      {items.length === 0 ? (
+    <Card
+      title={`Items ${total.toLocaleString()}`}
+      right={
+        <>
+          {loading && <Loader2 className="size-3.5 animate-spin text-muted" />}
+          {total > 0 && (
+            <span className="hidden text-[12px] text-muted sm:inline">
+              {items.length.toLocaleString()} of {d.matched.toLocaleString()}
+              {q && ` matching “${q}”`}
+            </span>
+          )}
+          {total > 0 && (
+            <input
+              type="search"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="Find an item ID"
+              aria-label="Find an item ID"
+              className="h-7 w-40 rounded-md border bg-background px-2 text-[12px] outline-none focus:border-accent"
+            />
+          )}
+        </>
+      }
+    >
+      {total === 0 ? (
         <Empty>No trace of this experiment has an item ID (symod.experiment.item.id).</Empty>
+      ) : items.length === 0 ? (
+        <Empty>No item ID contains “{q}”.</Empty>
       ) : (
         <table className={tableCls}>
           <thead className="text-muted">
@@ -475,7 +532,7 @@ function ItemsCard({ items, total, name }: { items: ExperimentItem[]; total: num
             </tr>
           </thead>
           <tbody className="tabular">
-            {rows.map((it) => (
+            {items.map((it) => (
               <tr key={it.item} className="cursor-pointer border-t hover:bg-surface" onClick={() => navigate(`/traces/${it.trace.trace_id}`)}>
                 <td className={cn(td, "max-w-48 truncate font-mono")} title={it.item}>
                   {it.item}
@@ -512,6 +569,13 @@ function ItemsCard({ items, total, name }: { items: ExperimentItem[]; total: num
             ))}
           </tbody>
         </table>
+      )}
+      {items.length < d.matched && (
+        <div className="flex justify-center border-t p-2">
+          <Button onClick={onMore} disabled={loading}>
+            Show {Math.min(ITEM_PAGE, d.matched - items.length)} more
+          </Button>
+        </div>
       )}
     </Card>
   );
@@ -562,7 +626,7 @@ function Delta({ a, b, direction, format }: { a?: number; b?: number; direction:
   const good = better(a, b, direction);
   const Icon = diff > 0 ? ArrowUpRight : ArrowDownRight;
   return (
-    <span className={cn("inline-flex items-center", good === null ? "text-muted" : good ? "text-good" : "text-danger")}>
+    <span className={cn("inline-flex shrink-0 items-center whitespace-nowrap", good === null ? "text-muted" : good ? "text-good" : "text-danger")}>
       <Icon className="size-3.5" />
       {diff > 0 ? "+" : "−"}
       {format(Math.abs(diff))}
@@ -573,27 +637,182 @@ function Delta({ a, b, direction, format }: { a?: number; b?: number; direction:
 const sig = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 2 });
 const pts = (d: number) => `${Math.round(d * 100)} pts`;
 
+type MetricGroup = "experiment" | "item" | "run";
+
+const GROUPS: { id: MetricGroup; title: string }[] = [
+  { id: "experiment", title: "Experiment scores" },
+  { id: "item", title: "Item scores" },
+  { id: "run", title: "Runs" },
+];
+
 interface MetricRow {
+  group: MetricGroup;
   label: ReactNode;
   a?: number;
   b?: number;
-  show: (v: number) => ReactNode;
+  show: (v: number) => string;
   diff: (d: number) => string;
   direction: ScoreDirection;
-  /** Shown instead of a and b, with no change: label-only scores. */
-  text?: [string, string];
+  /** The bars' full length: 1 for shares; the larger value otherwise. */
+  max?: number;
+  /** Label-only scores: their distributions, shown instead of a and b, with no change. */
+  labels?: [ItemScoreSummary | undefined, ItemScoreSummary | undefined];
 }
 
+type Comparison = Awaited<ReturnType<typeof compareExperiments>>;
+
+/** Each score's direction, from the summaries and the counts. */
+function directionsOf(c: Comparison) {
+  const directions = new Map<string, ScoreDirection>();
+  for (const s of [...c.a.item_scores, ...c.b.item_scores]) directions.set(s.name, s.direction);
+  for (const ch of c.changes) directions.set(ch.name, ch.direction);
+  return (n: string) => directions.get(n) ?? "higher";
+}
+
+/** The rows of the overview: run totals, experiment scores, item score averages. */
+function metricRows(c: Comparison): MetricRow[] {
+  const dir = directionsOf(c);
+  const count = (v: number) => v.toLocaleString();
+  const rows: MetricRow[] = [
+    {
+      group: "run",
+      label: "Items",
+      a: c.a.items,
+      b: c.b.items,
+      show: count,
+      diff: count,
+      direction: "none",
+    },
+    {
+      group: "run",
+      label: "Errors",
+      a: c.a.errors,
+      b: c.b.errors,
+      show: count,
+      diff: count,
+      direction: "lower",
+    },
+    {
+      group: "run",
+      label: "Cost",
+      a: c.a.cost,
+      b: c.b.cost,
+      show: formatCost,
+      diff: formatCost,
+      direction: "lower",
+    },
+    {
+      group: "run",
+      label: "Latency p50",
+      a: c.a.p50_ns,
+      b: c.b.p50_ns,
+      show: formatDuration,
+      diff: formatDuration,
+      direction: "lower",
+    },
+    {
+      group: "run",
+      label: "Latency p95",
+      a: c.a.p95_ns,
+      b: c.b.p95_ns,
+      show: formatDuration,
+      diff: formatDuration,
+      direction: "lower",
+    },
+  ];
+  for (const n of scoreNames([c.a.scores, c.b.scores])) {
+    const sa = c.a.scores.find((s) => s.name === n);
+    const sb = c.b.scores.find((s) => s.name === n);
+    const bool = typeof (sa ?? sb)?.value === "boolean";
+    rows.push({
+      group: "experiment",
+      label: <ScoreLabel name={n} />,
+      a: scoreNumber(sa),
+      b: scoreNumber(sb),
+      show: (v) => (bool ? formatValue(v === 1) : formatNumber(v)),
+      diff: bool ? () => "changed" : (d) => sig.format(d),
+      direction: dir(n),
+      max: bool ? 1 : undefined,
+    });
+  }
+  const itemNames = [...new Set([...c.a.item_scores, ...c.b.item_scores].map((s) => s.name))].sort();
+  for (const n of itemNames) {
+    const sa = c.a.item_scores.find((s) => s.name === n);
+    const sb = c.b.item_scores.find((s) => s.name === n);
+    const bool = (sa ?? sb)!.is_bool;
+    if ((sa?.values ?? 0) === 0 && (sb?.values ?? 0) === 0) {
+      rows.push({
+        group: "item",
+        label: <ScoreLabel name={n} kind="labels" />,
+        show: String,
+        diff: String,
+        direction: "none",
+        labels: [sa, sb],
+      });
+      continue;
+    }
+    rows.push({
+      group: "item",
+      label: <ScoreLabel name={n} kind={bool ? "share of true" : "average"} />,
+      a: sa?.avg ?? undefined,
+      b: sb?.avg ?? undefined,
+      show: (v) => (bool ? `${Math.round(v * 100)}%` : formatNumber(v)),
+      diff: bool ? pts : (d) => sig.format(d),
+      direction: dir(n),
+      max: bool ? 1 : undefined,
+    });
+  }
+  return rows;
+}
+
+function ScoreLabel({ name, kind }: { name: string; kind?: string }) {
+  return (
+    <span>
+      <span className="font-mono">{name}</span>
+      {kind && <span className="text-muted"> {kind}</span>}
+    </span>
+  );
+}
+
+/** The groups that have rows, in order: experiment scores, item scores, runs. */
+function grouped(rows: MetricRow[]) {
+  return GROUPS.map((g) => ({
+    ...g,
+    rows: rows.filter((r) => r.group === g.id),
+  })).filter((g) => g.rows.length > 0);
+}
+
+type Tab = "overview" | "items";
+
 export function ComparePage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const a = params.get("a") ?? "";
   const b = params.get("b") ?? "";
   const service = params.get("service");
-  const { data, error } = useQuery({
-    queryKey: ["experiment", "compare", a, b],
-    queryFn: () => compareExperiments(a, b),
+  const tab: Tab = params.get("tab") === "items" ? "items" : "overview";
+  const sort = params.get("sort") ?? "worse";
+  const reverse = params.get("reverse") === "1";
+  const q = params.get("q") ?? "";
+  const setParam = (changes: Record<string, string | null>) => {
+    const next = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(changes)) {
+      if (v === null || v === "") next.delete(k);
+      else next.set(k, v);
+    }
+    setParams(next, { replace: true });
+  };
+
+  // "Show more" grows the page; a new order or search starts again at 25.
+  const [limit, setLimit] = useState(PAGE);
+  const [onlyLimit, setOnlyLimit] = useState(PAGE);
+  useEffect(() => setLimit(PAGE), [sort, reverse, q]);
+
+  const { data, error, isFetching } = useQuery({
+    queryKey: ["experiment", "compare", a, b, sort, reverse, q, limit, onlyLimit],
+    queryFn: () => compareExperiments(a, b, { sort, reverse, q, limit, onlyLimit }),
     enabled: !!a && !!b,
     refetchInterval: useLiveInterval(10_000),
+    placeholderData: keepPreviousData,
     retry: (n, err) => !notFound(err) && n < 2,
   });
   return (
@@ -610,177 +829,430 @@ export function ComparePage() {
         ) : !data ? (
           <div className="p-6 text-[13px] text-muted">Loading…</div>
         ) : (
-          <Comparison c={data} />
+          <div className="mx-auto flex max-w-[1600px] flex-col gap-4 p-4">
+            <Heading c={data} onSwap={() => setParam({ a: b, b: a })} />
+            <Tabs tab={tab} onChange={(t) => setParam({ tab: t === "overview" ? null : t })} />
+            {tab === "overview" ? (
+              <Overview
+                c={data}
+                onItems={(s) =>
+                  setParam({
+                    tab: "items",
+                    sort: s === "worse" ? null : s,
+                    reverse: null,
+                  })
+                }
+              />
+            ) : (
+              <Items
+                c={data}
+                sort={sort}
+                reverse={reverse}
+                q={q}
+                loading={isFetching}
+                onSort={(s, r) =>
+                  setParam({
+                    sort: s === "worse" ? null : s,
+                    reverse: r ? "1" : null,
+                  })
+                }
+                onQuery={(v) => setParam({ q: v })}
+                onMore={() => setLimit((n) => n + PAGE)}
+                onMoreOnly={() => setOnlyLimit((n) => n + PAGE)}
+              />
+            )}
+          </div>
         )}
       </div>
     </>
   );
 }
 
-function Comparison({ c }: { c: Awaited<ReturnType<typeof compareExperiments>> }) {
-  const directions = new Map<string, ScoreDirection>();
-  for (const s of [...c.a.item_scores, ...c.b.item_scores]) directions.set(s.name, s.direction);
-  for (const ch of c.changes) directions.set(ch.name, ch.direction);
-  const dir = (n: string) => directions.get(n) ?? "higher";
+const PAGE = 25;
 
-  const rows: MetricRow[] = [
-    { label: "Items", a: c.a.items, b: c.b.items, show: (v) => v.toLocaleString(), diff: (d) => d.toLocaleString(), direction: "none" },
-    { label: "Errors", a: c.a.errors, b: c.b.errors, show: (v) => v.toLocaleString(), diff: (d) => d.toLocaleString(), direction: "lower" },
-    { label: "Cost", a: c.a.cost, b: c.b.cost, show: formatCost, diff: formatCost, direction: "lower" },
-    { label: "Latency p50", a: c.a.p50_ns, b: c.b.p50_ns, show: formatDuration, diff: formatDuration, direction: "lower" },
-    { label: "Latency p95", a: c.a.p95_ns, b: c.b.p95_ns, show: formatDuration, diff: formatDuration, direction: "lower" },
-  ];
-  for (const n of scoreNames([c.a.scores, c.b.scores])) {
-    const sa = c.a.scores.find((s) => s.name === n);
-    const sb = c.b.scores.find((s) => s.name === n);
-    const bool = typeof (sa ?? sb)?.value === "boolean";
-    rows.push({
-      label: (
-        <span>
-          <span className="font-mono">{n}</span> <span className="text-muted">experiment score</span>
-        </span>
-      ),
-      a: scoreNumber(sa),
-      b: scoreNumber(sb),
-      show: (v) => (bool ? formatValue(v === 1) : formatNumber(v)),
-      diff: bool ? () => "changed" : (d) => sig.format(d),
-      direction: dir(n),
-    });
-  }
-  const itemNames = [...new Set([...c.a.item_scores, ...c.b.item_scores].map((s) => s.name))].sort();
-  for (const n of itemNames) {
-    const sa = c.a.item_scores.find((s) => s.name === n);
-    const sb = c.b.item_scores.find((s) => s.name === n);
-    const bool = (sa ?? sb)!.is_bool;
-    if ((sa?.values ?? 0) === 0 && (sb?.values ?? 0) === 0) {
-      // Labels only: the most frequent one on each side, no change computed.
-      rows.push({
-        label: (
-          <span>
-            <span className="font-mono">{n}</span> <span className="text-muted">most frequent label</span>
-          </span>
-        ),
-        text: [summaryText(sa), summaryText(sb)],
-        show: String,
-        diff: String,
-        direction: "none",
-      });
-      continue;
-    }
-    rows.push({
-      label: (
-        <span>
-          <span className="font-mono">{n}</span> <span className="text-muted">{bool ? "share of true" : "average"}</span>
-        </span>
-      ),
-      a: sa?.avg ?? undefined,
-      b: sb?.avg ?? undefined,
-      show: (v) => (bool ? `${Math.round(v * 100)}%` : formatNumber(v)),
-      diff: bool ? pts : (d) => sig.format(d),
-      direction: dir(n),
-    });
-  }
+const TABS: { id: Tab; label: string }[] = [
+  { id: "overview", label: "Overview" },
+  { id: "items", label: "Items" },
+];
 
+/** Real tabs, under the heading: a row with an underline on the active one. */
+function Tabs({ tab, onChange }: { tab: Tab; onChange: (t: Tab) => void }) {
   return (
-    <div className="mx-auto flex max-w-[1600px] flex-col gap-4 p-4">
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-5">
-        <Card className="xl:col-span-3" title="Summary">
-          <table className={tableCls}>
-            <thead className="text-muted">
-              <tr>
-                <th className={cn(th, "text-left")} />
-                <th className={cn(th, "max-w-56 truncate text-right")}>
-                  <ExperimentName tag="A" e={c.a} />
-                </th>
-                <th className={cn(th, "max-w-56 truncate text-right")}>
-                  <ExperimentName tag="B" e={c.b} />
-                </th>
-                <th className={cn(th, "text-right")}>Change</th>
-              </tr>
-            </thead>
-            <tbody className="tabular">
-              {rows.map((r, i) => (
-                <tr key={i} className="border-t">
-                  <td className={cn(td, "w-full min-w-44")}>{r.label}</td>
-                  <td className={cn(td, "text-right")}>{r.text ? r.text[0] : r.a === undefined ? <span className="text-muted">—</span> : r.show(r.a)}</td>
-                  <td className={cn(td, "text-right")}>{r.text ? r.text[1] : r.b === undefined ? <span className="text-muted">—</span> : r.show(r.b)}</td>
-                  <td className={cn(td, "text-right")}>
-                    <Delta a={r.a} b={r.b} direction={r.direction} format={r.diff} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-        <Card className="xl:col-span-2" title="Item by item" right={<span className="text-[12px] text-muted">{c.items.length.toLocaleString()} items in both</span>}>
-          {c.changes.length === 0 ? (
-            <Empty>No score with a value on the same item in both.</Empty>
-          ) : (
-            <table className={tableCls}>
-              <thead className="text-muted">
-                <tr>
-                  <th className={cn(th, "text-left")}>Score</th>
-                  <th className={cn(th, "text-right")}>Better</th>
-                  <th className={cn(th, "text-right")}>Worse</th>
-                  <th className={cn(th, "text-right")}>Same</th>
-                </tr>
-              </thead>
-              <tbody className="tabular">
-                {c.changes.map((ch) => (
-                  <tr key={ch.name} className="border-t">
-                    <td className={cn(td, nameCell, "font-mono")}>{ch.name}</td>
-                    {ch.direction === "none" ? (
-                      <td colSpan={2} className={cn(td, "text-right text-muted")}>
-                        {ch.changed} changed
-                      </td>
-                    ) : (
-                      <>
-                        <td className={cn(td, "text-right")}>
-                          {ch.better > 0 ? (
-                            <span className="inline-flex items-center text-good">
-                              <ArrowUpRight className="size-3.5" />
-                              {ch.better}
-                            </span>
-                          ) : (
-                            <span className="text-muted">0</span>
-                          )}
-                        </td>
-                        <td className={cn(td, "text-right")}>
-                          {ch.worse > 0 ? (
-                            <span className="inline-flex items-center text-danger">
-                              <ArrowDownRight className="size-3.5" />
-                              {ch.worse}
-                            </span>
-                          ) : (
-                            <span className="text-muted">0</span>
-                          )}
-                        </td>
-                      </>
-                    )}
-                    <td className={cn(td, "text-right text-muted")}>{ch.same}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+    <div className="-mb-1 flex gap-6 border-b" role="tablist" aria-label="View">
+      {TABS.map((t) => (
+        <button
+          key={t.id}
+          role="tab"
+          aria-selected={tab === t.id}
+          onClick={() => onChange(t.id)}
+          className={cn(
+            "-mb-px cursor-pointer border-b-2 px-1 pb-2 text-[14px] font-medium",
+            tab === t.id ? "border-accent text-foreground" : "border-transparent text-muted hover:border-border hover:text-foreground",
           )}
-        </Card>
-      </div>
-      <PairsCard c={c} dir={dir} />
-      {(c.only_a.length > 0 || c.only_b.length > 0) && (
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-          <OnlyCard tag="A" e={c.a} items={c.only_a} />
-          <OnlyCard tag="B" e={c.b} items={c.only_b} />
-        </div>
-      )}
+        >
+          {t.label}
+        </button>
+      ))}
     </div>
   );
 }
 
+/** A and B, always visible: what is compared. */
+function Heading({ c, onSwap }: { c: Comparison; onSwap: () => void }) {
+  const side = (tag: string, e: ExperimentSummary, color: string) => (
+    <span className="inline-flex min-w-0 items-center gap-2">
+      <span className="size-2.5 shrink-0 rounded-sm" style={{ background: color }} aria-hidden />
+      <ExperimentName tag={tag} e={e} />
+      <span className="shrink-0 text-[12px] text-muted">
+        {formatAbsolute(e.first_ns)} · {e.items.toLocaleString()} items
+      </span>
+    </span>
+  );
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border bg-background px-4 py-3 text-[13px]">
+      {side("A", c.a, "var(--cat-1)")}
+      <Tooltip content="Swap A and B: B is always compared to A">
+        <button
+          onClick={onSwap}
+          aria-label="Swap A and B"
+          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-[12px] text-muted hover:bg-surface-2 hover:text-foreground"
+        >
+          <ArrowLeftRight className="size-3.5" />
+          Swap
+        </button>
+      </Tooltip>
+      {side("B", c.b, "var(--cat-2)")}
+      <span className="ml-auto text-[12px] text-muted">
+        {c.both.toLocaleString()} items in both
+        {c.only_a_count + c.only_b_count > 0 && ` · ${c.only_a_count.toLocaleString()} only in A · ${c.only_b_count.toLocaleString()} only in B`}
+      </span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- compare: overview
+
+/** A or B with its color, inline in a sentence. */
+function Side({ tag, color }: { tag: string; color: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 font-medium text-foreground">
+      <span className="size-2 rounded-sm" style={{ background: color }} aria-hidden />
+      {tag}
+    </span>
+  );
+}
+
+function Overview({ c, onItems }: { c: Comparison; onItems: (sort: string) => void }) {
+  const [changeView, setChangeView] = useState<"chart" | "table">("chart");
+  const rows = metricRows(c);
+  return (
+    <>
+      <Card
+        title={
+          <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5">
+            Item by item
+            <span className="font-normal text-muted">
+              · <Side tag="B" color="var(--cat-2)" /> compared to <Side tag="A" color="var(--cat-1)" />
+            </span>
+          </span>
+        }
+        right={
+          <>
+            <span className="hidden text-[12px] text-muted md:inline">Items in both, by each score's direction</span>
+            <ViewToggle value={changeView} onChange={setChangeView} />
+          </>
+        }
+      >
+        {c.changes.length === 0 ? (
+          <Empty>No score has a value on the same item in both.</Empty>
+        ) : changeView === "chart" ? (
+          <ChangeBars changes={c.changes} onItems={onItems} />
+        ) : (
+          <ChangeTable changes={c.changes} />
+        )}
+      </Card>
+      {grouped(rows).map((g) => (
+        <MetricCard key={g.id} c={c} title={g.title} rows={g.rows} />
+      ))}
+    </>
+  );
+}
+
+/**
+ * One bar per score: items worse (left, red), the same (grey), better
+ * (right, green), with the counts written so the color is not the only sign.
+ */
+function ChangeBars({ changes, onItems }: { changes: Comparison["changes"]; onItems: (sort: string) => void }) {
+  return (
+    <div className="flex flex-col gap-2 p-3">
+      {changes.map((ch) => {
+        const none = ch.direction === "none";
+        const parts = none
+          ? [
+              { n: ch.changed, color: "var(--cat-7)", label: "changed" },
+              { n: ch.same, color: "var(--series-neutral)", label: "same" },
+            ]
+          : [
+              { n: ch.worse, color: "var(--danger)", label: "worse" },
+              { n: ch.same, color: "var(--series-neutral)", label: "same" },
+              { n: ch.better, color: "var(--good)", label: "better" },
+            ];
+        const total = parts.reduce((s, p) => s + p.n, 0);
+        return (
+          <div key={ch.name} className="grid grid-cols-[minmax(6rem,12rem)_1fr] items-center gap-3 text-[12px] md:grid-cols-[minmax(6rem,12rem)_1fr_16rem]">
+            <button
+              onClick={() => onItems(`score:${ch.name}`)}
+              className="cursor-pointer truncate text-left font-mono hover:underline"
+              title={`See the items ranked by ${ch.name}`}
+            >
+              {ch.name}
+            </button>
+            <div className="flex h-4 gap-[2px] overflow-hidden rounded-[3px]" role="img" aria-label={parts.map((p) => `${p.n} ${p.label}`).join(", ")}>
+              {parts.map(
+                (p) =>
+                  p.n > 0 && (
+                    <Tooltip key={p.label} content={`${p.n.toLocaleString()} ${p.label}`}>
+                      <div
+                        className="h-full"
+                        style={{
+                          width: `${(p.n / total) * 100}%`,
+                          background: p.color,
+                        }}
+                      />
+                    </Tooltip>
+                  ),
+              )}
+            </div>
+            <div className="col-span-2 flex gap-3 tabular md:col-span-1 md:justify-end">
+              {parts.map((p) => (
+                <span key={p.label} className={cn(p.n === 0 && "text-muted")}>
+                  <span className="mr-1 inline-block size-2 rounded-sm" style={{ background: p.color }} aria-hidden />
+                  {p.n.toLocaleString()} {p.label}
+                </span>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ChangeTable({ changes }: { changes: Comparison["changes"] }) {
+  return (
+    <table className={tableCls}>
+      <thead className="text-muted">
+        <tr>
+          <th className={cn(th, "text-left")}>Score</th>
+          <th className={cn(th, "text-right")}>Worse</th>
+          <th className={cn(th, "text-right")}>Same</th>
+          <th className={cn(th, "text-right")}>Better</th>
+        </tr>
+      </thead>
+      <tbody className="tabular">
+        {changes.map((ch) => (
+          <tr key={ch.name} className="border-t">
+            <td className={cn(td, nameCell, "font-mono")}>{ch.name}</td>
+            {ch.direction === "none" ? (
+              <>
+                <td className={cn(td, "text-right text-muted")}>{ch.changed} changed</td>
+                <td className={cn(td, "text-right")}>{ch.same}</td>
+                <td className={cn(td, "text-right text-muted")}>—</td>
+              </>
+            ) : (
+              <>
+                <td className={cn(td, "text-right", ch.worse > 0 && "text-danger")}>{ch.worse}</td>
+                <td className={cn(td, "text-right")}>{ch.same}</td>
+                <td className={cn(td, "text-right", ch.better > 0 && "text-good")}>{ch.better}</td>
+              </>
+            )}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** One card per group: a small chart per metric, A and B as two bars on its own scale, or a table. */
+function MetricCard({ c, title, rows }: { c: Comparison; title: string; rows: MetricRow[] }) {
+  const [view, setView] = useState<"chart" | "table">("chart");
+  return (
+    <Card title={title} right={<ViewToggle value={view} onChange={setView} />}>
+      {view === "chart" ? (
+        <div className="p-3">
+          <MetricGrid rows={rows} />
+        </div>
+      ) : (
+        <MetricTable c={c} rows={rows} />
+      )}
+    </Card>
+  );
+}
+
+function MetricGrid({ rows }: { rows: MetricRow[] }) {
+  return (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {rows.map((r, i) => (
+        <div key={i} className="rounded-md border px-3 py-2.5">
+          <div className="flex items-baseline justify-between gap-2 text-[12px]">
+            <span className="min-w-0 truncate">{r.label}</span>
+            {!r.labels && <Delta a={r.a} b={r.b} direction={r.direction} format={r.diff} />}
+          </div>
+          {r.labels ? <LabelBars a={r.labels[0]} b={r.labels[1]} /> : <PairBars r={r} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const SIDES = [
+  { tag: "A", color: "var(--cat-1)" },
+  { tag: "B", color: "var(--cat-2)" },
+] as const;
+
+function PairBars({ r }: { r: MetricRow }) {
+  const vals = [r.a, r.b];
+  const max = r.max ?? Math.max(...vals.map((v) => Math.abs(v ?? 0)));
+  return (
+    <div className="mt-2 flex flex-col gap-1.5">
+      {SIDES.map((side, i) => {
+        const v = vals[i];
+        return (
+          <div key={side.tag} className="flex items-center gap-2 text-[12px]">
+            <span className="w-3 text-muted">{side.tag}</span>
+            <div className="h-3 flex-1">
+              {v !== undefined && max > 0 && (
+                <div
+                  className="h-3 rounded-r-[4px]"
+                  style={{
+                    width: `${Math.max((Math.abs(v) / max) * 100, v === 0 ? 0 : 1)}%`,
+                    background: side.color,
+                  }}
+                />
+              )}
+            </div>
+            <span className="w-16 shrink-0 text-right tabular">{v === undefined ? <span className="text-muted">—</span> : r.show(v)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// Slots 3 to 8: 1 and 2 already mean A and B on this page.
+const LABEL_COLORS = Array.from({ length: 6 }, (_, i) => `var(--cat-${i + 3})`);
+
+/** Label shares as one 100% bar per experiment, the same color per label on both. */
+function LabelBars({ a, b }: { a?: ItemScoreSummary; b?: ItemScoreSummary }) {
+  const totals = new Map<string, number>();
+  for (const s of [a, b]) for (const l of s?.labels ?? []) totals.set(l.label, (totals.get(l.label) ?? 0) + l.count);
+  const order = [...totals.entries()].sort((x, y) => y[1] - x[1]).map(([l]) => l);
+  const shown = order.slice(0, LABEL_COLORS.length);
+  const color = (l: string) => LABEL_COLORS[shown.indexOf(l)] ?? "var(--series-neutral)";
+  return (
+    <div className="mt-2 flex flex-col gap-1.5">
+      {[a, b].map((s, i) => {
+        const total = (s?.labels.reduce((n, l) => n + l.count, 0) ?? 0) + (s?.other_labels ?? 0);
+        const segs = [
+          ...(s?.labels ?? [])
+            .filter((l) => shown.includes(l.label))
+            .map((l) => ({
+              label: l.label,
+              n: l.count,
+              color: color(l.label),
+            })),
+        ];
+        const other = total - segs.reduce((n, x) => n + x.n, 0);
+        if (other > 0)
+          segs.push({
+            label: "other",
+            n: other,
+            color: "var(--series-neutral)",
+          });
+        return (
+          <div key={i} className="flex items-center gap-2 text-[12px]">
+            <span className="w-3 text-muted">{SIDES[i].tag}</span>
+            <div className="flex h-3 flex-1 gap-[2px] overflow-hidden rounded-[3px]">
+              {total === 0 ? (
+                <span className="text-muted">—</span>
+              ) : (
+                segs.map((x) => (
+                  <Tooltip key={x.label} content={`${x.label}: ${x.n} (${Math.round((x.n / total) * 100)}%)`}>
+                    <div
+                      className="h-full"
+                      style={{
+                        width: `${(x.n / total) * 100}%`,
+                        background: x.color,
+                      }}
+                    />
+                  </Tooltip>
+                ))
+              )}
+            </div>
+            <span className="w-16 shrink-0 text-right tabular">{summaryText(s)}</span>
+          </div>
+        );
+      })}
+      <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted">
+        {shown.map((l) => (
+          <span key={l} className="inline-flex items-center gap-1">
+            <span className="size-2 rounded-sm" style={{ background: color(l) }} aria-hidden />
+            {l}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function MetricTable({ c, rows }: { c: Comparison; rows: MetricRow[] }) {
+  return (
+    <table className={tableCls}>
+      <thead className="text-muted">
+        <tr>
+          <th className={cn(th, "text-left")} />
+          <th className={cn(th, "text-right")}>
+            <ExperimentName tag="A" e={c.a} />
+          </th>
+          <th className={cn(th, "text-right")}>
+            <ExperimentName tag="B" e={c.b} />
+          </th>
+          <th className={cn(th, "text-right")}>Change</th>
+        </tr>
+      </thead>
+      <tbody className="tabular">
+        {rows.map((r, i) => (
+          <tr key={i} className="border-t">
+            <td className={cn(td, "w-full min-w-44")}>{r.label}</td>
+            {r.labels ? (
+              <>
+                <td className={cn(td, "text-right")}>{summaryText(r.labels[0])}</td>
+                <td className={cn(td, "text-right")}>{summaryText(r.labels[1])}</td>
+                <td className={cn(td, "text-right text-muted")}>—</td>
+              </>
+            ) : (
+              <>
+                <td className={cn(td, "text-right")}>{r.a === undefined ? <span className="text-muted">—</span> : r.show(r.a)}</td>
+                <td className={cn(td, "text-right")}>{r.b === undefined ? <span className="text-muted">—</span> : r.show(r.b)}</td>
+                <td className={cn(td, "text-right")}>
+                  <Delta a={r.a} b={r.b} direction={r.direction} format={r.diff} />
+                </td>
+              </>
+            )}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+// ---------------------------------------------------------------- compare: items
+
 function ExperimentName({ tag, e }: { tag: string; e: ExperimentSummary }) {
   return (
-    <Link to={experimentPath(e.name)} className="hover:text-foreground hover:underline" title={e.name}>
+    <Link to={experimentPath(e.name)} className="inline-flex min-w-0 items-center hover:text-foreground hover:underline" title={e.name}>
       <span className="mr-1 rounded bg-surface-2 px-1 text-[11px] font-semibold">{tag}</span>
-      <span className="inline-block max-w-48 truncate align-bottom font-mono">{e.name}</span>
+      <span className="inline-block max-w-56 truncate align-bottom font-mono">{e.name}</span>
     </Link>
   );
 }
@@ -808,94 +1280,182 @@ function PairScore({ a, b, direction }: { a?: Score; b?: Score; direction: Score
   );
 }
 
-function PairsCard({ c, dir }: { c: Awaited<ReturnType<typeof compareExperiments>>; dir: (n: string) => ScoreDirection }) {
+/** Rank choices: a label, and how its reverse reads. */
+function rankOptions(names: string[]) {
+  return [
+    { value: "worse", label: "Most worse scores", reverse: null },
+    { value: "better", label: "Most better scores", reverse: null },
+    ...names.map((n) => ({
+      value: `score:${n}`,
+      label: `${n} change`,
+      reverse: ["Worst first", "Best first"] as const,
+    })),
+    {
+      value: "duration",
+      label: "Duration change",
+      reverse: ["Slower first", "Faster first"] as const,
+    },
+    {
+      value: "cost",
+      label: "Cost change",
+      reverse: ["Costlier first", "Cheaper first"] as const,
+    },
+    { value: "item", label: "Item ID", reverse: ["A → Z", "Z → A"] as const },
+  ];
+}
+
+function Items({
+  c,
+  sort,
+  reverse,
+  q,
+  loading,
+  onSort,
+  onQuery,
+  onMore,
+  onMoreOnly,
+}: {
+  c: Comparison;
+  sort: string;
+  reverse: boolean;
+  q: string;
+  loading: boolean;
+  onSort: (sort: string, reverse: boolean) => void;
+  onQuery: (q: string) => void;
+  onMore: () => void;
+  onMoreOnly: () => void;
+}) {
   const navigate = useNavigate();
-  const names = useMemo(() => scoreNames(c.items.flatMap((p) => [p.a.scores, p.b.scores])), [c.items]);
-  const { sort, by } = useSort("item");
-  const rows = useMemo(() => {
-    const value = (p: (typeof c.items)[number]): string | number | undefined => {
-      if (sort.key === "item") return p.item;
-      if (sort.key === "duration") return p.b.trace.end_ns - p.b.trace.start_ns - (p.a.trace.end_ns - p.a.trace.start_ns);
-      if (sort.key === "cost") return p.b.trace.cost - p.a.trace.cost;
-      const n = sort.key.slice(6);
-      const x = scoreNumber(p.a.scores.find((s) => s.name === n));
-      const y = scoreNumber(p.b.scores.find((s) => s.name === n));
-      if (x === undefined || y === undefined) return undefined;
-      // Sorted by how much better: regressions first when ascending.
-      return dir(n) === "lower" ? x - y : y - x;
-    };
-    return sortRows(c.items, value, sort.dir);
-  }, [c.items, sort, dir]);
+  const dir = directionsOf(c);
+  const names = [...new Set([...c.a.item_scores, ...c.b.item_scores].map((s) => s.name))].sort();
+  const options = rankOptions(names);
+  const current = options.find((o) => o.value === sort) ?? options[0];
+
+  // The search box updates the URL once typing pauses.
+  const [text, setText] = useState(q);
+  useEffect(() => {
+    if (text === q) return;
+    const id = setTimeout(() => onQuery(text.trim()), 300);
+    return () => clearTimeout(id);
+  }, [text, q, onQuery]);
+
   return (
-    <Card title="Items in both" right={<span className="text-[12px] text-muted">A → B; sort a score to see the regressions first</span>}>
-      {c.items.length === 0 ? (
-        <Empty>No item ID is in both experiments.</Empty>
-      ) : (
-        <table className={tableCls}>
-          <thead className="text-muted">
-            <tr>
-              <SortTh k="item" sort={sort} by={by} className="text-left">
-                Item
-              </SortTh>
-              <th className={cn(th, "text-left")}>Input</th>
-              {names.map((n) => (
-                <SortTh key={n} k={`score:${n}`} sort={sort} by={by} className="text-right font-mono">
-                  {n}
-                </SortTh>
-              ))}
-              <SortTh k="duration" sort={sort} by={by} className="text-right">
-                Duration
-              </SortTh>
-              <SortTh k="cost" sort={sort} by={by} className="text-right">
-                Cost
-              </SortTh>
-              <th className={cn(th, "text-left")}>Traces</th>
-            </tr>
-          </thead>
-          <tbody className="tabular">
-            {rows.map((p) => {
-              const da = p.a.trace.end_ns - p.a.trace.start_ns;
-              const db = p.b.trace.end_ns - p.b.trace.start_ns;
-              return (
-                <tr key={p.item} className="cursor-pointer border-t hover:bg-surface" onClick={() => navigate(`/traces/${p.b.trace.trace_id}`)}>
-                  <td className={cn(td, "max-w-48 truncate font-mono")} title={p.item}>
-                    {p.item}
-                  </td>
-                  <td className={cn(td, textCell)} title={p.b.input || p.a.input}>
-                    {p.b.input || p.a.input || "—"}
-                  </td>
-                  {names.map((n) => (
-                    <td key={n} className={cn(td, "text-right")}>
-                      <PairScore a={p.a.scores.find((s) => s.name === n)} b={p.b.scores.find((s) => s.name === n)} direction={dir(n)} />
+    <>
+      <div className="flex flex-wrap items-center gap-2 text-[12px]">
+        <span className="text-muted">Rank by</span>
+        <Select
+          ariaLabel="Rank the items by"
+          value={current.value}
+          onChange={(v) => onSort(v, false)}
+          options={options.map((o) => ({ value: o.value, label: o.label }))}
+          className="h-7 min-w-44 text-[12px]"
+        />
+        {current.reverse && (
+          <div className="flex rounded-md border p-0.5" role="radiogroup" aria-label="Order">
+            {current.reverse.map((label, i) => (
+              <button
+                key={label}
+                role="radio"
+                aria-checked={reverse === (i === 1)}
+                onClick={() => onSort(current.value, i === 1)}
+                className={cn("h-6 cursor-pointer rounded px-2", reverse === (i === 1) ? "bg-surface-2 font-medium" : "text-muted hover:text-foreground")}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        <input
+          type="search"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Find an item ID"
+          aria-label="Find an item ID"
+          className="h-7 w-44 rounded-md border bg-background px-2 text-[12px] outline-none focus:border-accent"
+        />
+        {loading && <Loader2 className="size-3.5 animate-spin text-muted" />}
+        <span className="ml-auto text-muted">
+          {c.items.length.toLocaleString()} of {c.matched.toLocaleString()}
+          {q ? ` matching “${q}”` : " items in both"}
+        </span>
+      </div>
+      <Card title="Items in both" right={<span className="hidden text-[12px] text-muted md:inline">A → B, colored by each score's direction</span>}>
+        {c.items.length === 0 ? (
+          <Empty>{q ? `No item ID in both contains “${q}”.` : "No item ID is in both experiments."}</Empty>
+        ) : (
+          <table className={tableCls}>
+            <thead className="text-muted">
+              <tr>
+                <th className={cn(th, "text-left")}>Item</th>
+                <th className={cn(th, "text-left")}>Input</th>
+                {names.map((n) => (
+                  <th key={n} className={cn(th, "text-right font-mono")}>
+                    {n}
+                  </th>
+                ))}
+                <th className={cn(th, "text-right")}>Duration</th>
+                <th className={cn(th, "text-right")}>Cost</th>
+                <th className={cn(th, "text-left")}>Traces</th>
+              </tr>
+            </thead>
+            <tbody className="tabular">
+              {c.items.map((p) => {
+                const da = p.a.trace.end_ns - p.a.trace.start_ns;
+                const db = p.b.trace.end_ns - p.b.trace.start_ns;
+                return (
+                  <tr key={p.item} className="cursor-pointer border-t hover:bg-surface" onClick={() => navigate(`/traces/${p.b.trace.trace_id}`)}>
+                    <td className={cn(td, "max-w-48 truncate font-mono")} title={p.item}>
+                      {p.item}
                     </td>
-                  ))}
-                  <td className={cn(td, "text-right")}>
-                    <Tooltip content={`${formatDuration(da)} → ${formatDuration(db)}`}>
-                      <span>
-                        {formatDuration(db)} <Delta a={da} b={db} direction="lower" format={formatDuration} />
+                    <td className={cn(td, textCell)} title={p.b.input || p.a.input}>
+                      {p.b.input || p.a.input || "—"}
+                    </td>
+                    {names.map((n) => (
+                      <td key={n} className={cn(td, "text-right")}>
+                        <PairScore a={p.a.scores.find((s) => s.name === n)} b={p.b.scores.find((s) => s.name === n)} direction={dir(n)} />
+                      </td>
+                    ))}
+                    <td className={cn(td, "text-right")}>
+                      <Tooltip content={`${formatDuration(da)} → ${formatDuration(db)}`}>
+                        <span>
+                          {formatDuration(db)} <Delta a={da} b={db} direction="lower" format={formatDuration} />
+                        </span>
+                      </Tooltip>
+                    </td>
+                    <td className={cn(td, "text-right")}>
+                      <Tooltip content={`${formatCost(p.a.trace.cost)} → ${formatCost(p.b.trace.cost)}`}>
+                        <span>
+                          {formatCost(p.b.trace.cost)} <Delta a={p.a.trace.cost} b={p.b.trace.cost} direction="lower" format={formatCost} />
+                        </span>
+                      </Tooltip>
+                    </td>
+                    <td className={td} onClick={(e) => e.stopPropagation()}>
+                      <span className="inline-flex items-center gap-2">
+                        <TraceTag tag="A" t={p.a.trace} />
+                        <TraceTag tag="B" t={p.b.trace} />
                       </span>
-                    </Tooltip>
-                  </td>
-                  <td className={cn(td, "text-right")}>
-                    <Tooltip content={`${formatCost(p.a.trace.cost)} → ${formatCost(p.b.trace.cost)}`}>
-                      <span>
-                        {formatCost(p.b.trace.cost)} <Delta a={p.a.trace.cost} b={p.b.trace.cost} direction="lower" format={formatCost} />
-                      </span>
-                    </Tooltip>
-                  </td>
-                  <td className={td} onClick={(e) => e.stopPropagation()}>
-                    <span className="inline-flex items-center gap-2">
-                      <TraceTag tag="A" t={p.a.trace} />
-                      <TraceTag tag="B" t={p.b.trace} />
-                    </span>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        {c.items.length < c.matched && (
+          <div className="flex justify-center border-t p-2">
+            <Button onClick={onMore} disabled={loading}>
+              Show {Math.min(PAGE, c.matched - c.items.length)} more
+            </Button>
+          </div>
+        )}
+      </Card>
+      {(c.only_a_count > 0 || c.only_b_count > 0) && (
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <OnlyCard tag="A" e={c.a} items={c.only_a} count={c.only_a_count} onMore={onMoreOnly} />
+          <OnlyCard tag="B" e={c.b} items={c.only_b} count={c.only_b_count} onMore={onMoreOnly} />
+        </div>
       )}
-    </Card>
+    </>
   );
 }
 
@@ -916,16 +1476,16 @@ function TraceTag({ tag, t }: { tag: string; t: TraceSummary }) {
   );
 }
 
-function OnlyCard({ tag, e, items }: { tag: string; e: ExperimentSummary; items: ExperimentItem[] }) {
+function OnlyCard({ tag, e, items, count, onMore }: { tag: string; e: ExperimentSummary; items: ExperimentItem[]; count: number; onMore: () => void }) {
   const navigate = useNavigate();
   return (
     <Card
       title={
-        <span>
+        <span className="inline-flex min-w-0 items-center gap-1">
           Only in <ExperimentName tag={tag} e={e} />
         </span>
       }
-      right={<span className="text-[12px] text-muted">{items.length.toLocaleString()}</span>}
+      right={<span className="text-[12px] text-muted">{count.toLocaleString()}</span>}
     >
       {items.length === 0 ? (
         <Empty>None.</Empty>
@@ -945,6 +1505,11 @@ function OnlyCard({ tag, e, items }: { tag: string; e: ExperimentSummary; items:
             ))}
           </tbody>
         </table>
+      )}
+      {items.length < count && (
+        <div className="flex justify-center border-t p-2">
+          <Button onClick={onMore}>Show {Math.min(PAGE, count - items.length)} more</Button>
+        </div>
       )}
     </Card>
   );

@@ -213,3 +213,157 @@ func (e *env) put(t *testing.T, path, body string) {
 		t.Fatalf("PUT %s: %d", path, resp.StatusCode)
 	}
 }
+
+// The comparison returns the most different items first, whatever the size.
+func TestCompareRanking(t *testing.T) {
+	e := setup(t)
+	t0 := time.Now().Add(-time.Hour)
+	// 40 items in both; i1..i35 in A only besides; a0..a29 only in A, b0 only in B.
+	var scores []string
+	add := func(n int, exp, item string, start time.Time, dur time.Duration, correct float64, ok bool) {
+		e.post(t, itemTrace(tid(n), "app", start, dur, 1, "Question "+item, "x", expAttrs(exp, item)))
+		scores = append(scores,
+			fmt.Sprintf(`{"trace_id":%q,"name":"correct","value":%g}`, tid(n), correct),
+			fmt.Sprintf(`{"trace_id":%q,"name":"ok","value":%t}`, tid(n), ok))
+	}
+	n := 0
+	for i := 0; i < 40; i++ {
+		item := fmt.Sprintf("i%d", i)
+		n++
+		add(n, "A", item, t0, time.Second, 3, true)
+		// B: correct drops by 0..4 on i0..i4, ok false on i0 and i1; correct rises on i6..i9.
+		b, ok := 3.0, true
+		switch {
+		case i < 5:
+			b = 3 - float64(i)
+			ok = i > 1
+		case i < 10:
+			b = 3 + float64(i-5)*0.5
+		}
+		n++
+		add(n, "B", item, t0.Add(time.Minute), time.Duration(i+1)*time.Second, b, ok)
+	}
+	for i := 0; i < 30; i++ {
+		n++
+		add(n, "A", fmt.Sprintf("a%d", i), t0, time.Second, 3, true)
+	}
+	n++
+	add(n, "B", "b0", t0, time.Second, 3, true)
+	e.writer.Flush()
+	e.mustSend(t, `{"scores":[`+strings.Join(scores, ",")+`]}`)
+
+	get := func(q string) store.ExperimentComparison {
+		var c store.ExperimentComparison
+		e.get(t, "/api/experiments/compare?a=A&b=B"+q, 200, &c)
+		return c
+	}
+	ids := func(c store.ExperimentComparison) string {
+		var out []string
+		for _, p := range c.Items {
+			out = append(out, p.Item)
+		}
+		return strings.Join(out, " ")
+	}
+	c := get("")
+	if c.Both != 40 || c.Matched != 40 || len(c.Items) != 25 || c.OnlyACount != 30 || len(c.OnlyA) != 25 ||
+		c.OnlyBCount != 1 || c.OnlyB[0].Item != "b0" || c.OnlyA[1].Item != "a1" || c.OnlyA[2].Item != "a2" {
+		t.Fatalf("counts: both %d matched %d items %d onlyA %d/%d onlyB %d", c.Both, c.Matched, len(c.Items), c.OnlyACount, len(c.OnlyA), c.OnlyBCount)
+	}
+	// i1 has two scores worse; then by the drop, scaled by each score's range:
+	// a flipped boolean (i0) is a full drop, correct 3→-1 (i4) is 4/6.
+	if got := ids(c)[:len("i1 i0 i4 i3 i2")]; got != "i1 i0 i4 i3 i2" {
+		t.Errorf("worse first: %s", ids(c))
+	}
+	if p := c.Items[0]; p.Worse != 2 || p.A.Input != "Question i1" || len(p.B.Scores) != 2 {
+		t.Errorf("first pair: %+v", p)
+	}
+	if got := ids(get("&sort=better&limit=4")); got != "i9 i8 i7 i6" {
+		t.Errorf("better: %s", got)
+	}
+	if got := ids(get("&sort=score:correct&limit=3")); got != "i4 i3 i2" {
+		t.Errorf("by score: %s", got)
+	}
+	if got := ids(get("&sort=score:correct&reverse=1&limit=2")); got != "i9 i8" {
+		t.Errorf("by score, best first: %s", got)
+	}
+	if got := ids(get("&sort=duration&limit=2")); got != "i39 i38" {
+		t.Errorf("duration: %s", got)
+	}
+	if got := ids(get("&sort=item&limit=3")); got != "i0 i1 i2" {
+		t.Errorf("by item: %s", got)
+	}
+	if c := get("&q=I3&sort=item&only_limit=100"); ids(c) != "i3 i30 i31 i32 i33 i34 i35 i36 i37 i38 i39" || c.Matched != 11 || c.Both != 40 || len(c.OnlyA) != 30 {
+		t.Errorf("query: %s (%d)", ids(c), c.Matched)
+	}
+	// Totals stay over every item.
+	if fmt.Sprint(c.Changes) != fmt.Sprint([]store.ScoreChange{
+		{Name: "correct", Direction: "higher", Better: 4, Worse: 4, Same: 32},
+		{Name: "ok", Direction: "higher", Worse: 2, Same: 38},
+	}) {
+		t.Errorf("changes: %+v", c.Changes)
+	}
+	e.get(t, "/api/experiments/compare?a=A&b=B&sort=nope", 400, nil)
+}
+
+// An experiment's page returns a page of items, sorted and searched on the
+// server; the summary covers them all.
+func TestExperimentItemsPage(t *testing.T) {
+	e := setup(t)
+	t0 := time.Now().Add(-time.Hour)
+	var scores []string
+	for i := 1; i <= 60; i++ {
+		item := fmt.Sprintf("q%d", i)
+		e.post(t, itemTrace(tid(i), "app", t0, time.Duration(i)*time.Millisecond, 1, "Question "+item, "Answer "+item, expAttrs("P", item)))
+		if i%10 != 0 { // q10, q20... have no score
+			scores = append(scores, fmt.Sprintf(`{"trace_id":%q,"name":"correct","value":%d}`, tid(i), i%7))
+		}
+		if i <= 3 {
+			scores = append(scores, fmt.Sprintf(`{"trace_id":%q,"name":"verdict","label":%q}`, tid(i), []string{"pass", "fail", "partial"}[i-1]))
+		}
+	}
+	e.writer.Flush()
+	e.mustSend(t, `{"scores":[`+strings.Join(scores, ",")+`]}`)
+
+	get := func(q string) store.ExperimentDetail {
+		var d store.ExperimentDetail
+		e.get(t, "/api/experiments/P"+q, 200, &d)
+		return d
+	}
+	ids := func(d store.ExperimentDetail) string {
+		var out []string
+		for _, it := range d.Items {
+			out = append(out, it.Item)
+		}
+		return strings.Join(out, " ")
+	}
+	d := get("")
+	if d.Experiment.Items != 60 || d.Matched != 60 || len(d.Items) != 50 {
+		t.Fatalf("page: items %d matched %d returned %d", d.Experiment.Items, d.Matched, len(d.Items))
+	}
+	if got := ids(d)[:len("q1 q2 q3")]; got != "q1 q2 q3" {
+		t.Errorf("natural order: %s", ids(d))
+	}
+	if it := d.Items[0]; it.Input != "Question q1" || it.Output != "Answer q1" || len(it.Scores) != 2 {
+		t.Errorf("first item: %+v", it)
+	}
+	if got := ids(get("?limit=3&desc=1")); got != "q60 q59 q58" {
+		t.Errorf("desc: %s", got)
+	}
+	if got := ids(get("?sort=duration&desc=1&limit=2")); got != "q60 q59" {
+		t.Errorf("duration: %s", got)
+	}
+	// correct = i%7: 6 is the most, on q6 q13 q27...; items without it last both ways.
+	if got := ids(get("?sort=score:correct&desc=1&limit=3")); got != "q6 q13 q27" {
+		t.Errorf("score desc: %s", got)
+	}
+	if d := get("?sort=score:correct&limit=60"); d.Items[59].Item != "q60" || d.Items[0].Item != "q7" {
+		t.Errorf("score asc: first %s last %s", d.Items[0].Item, d.Items[59].Item)
+	}
+	if got := ids(get("?sort=score:verdict&limit=3")); got != "q2 q3 q1" { // fail, partial, pass
+		t.Errorf("by label: %s", got)
+	}
+	if d := get("?q=Q5"); ids(d) != "q5 q50 q51 q52 q53 q54 q55 q56 q57 q58 q59" || d.Matched != 11 || d.Experiment.Items != 60 {
+		t.Errorf("query: %s (%d)", ids(d), d.Matched)
+	}
+	e.get(t, "/api/experiments/P?sort=nope", 400, nil)
+}

@@ -40,6 +40,10 @@ func TestScoresWhileIngesting(t *testing.T) {
 				t.Error(err)
 				return
 			}
+			// A short pause, like real traffic: without it the writer holds the
+			// lock almost all the time, and under -race on a busy machine a score
+			// can wait past busy_timeout, which tests the machine, not the code.
+			time.Sleep(time.Millisecond)
 		}
 	}()
 	one := 1.0

@@ -4,10 +4,17 @@ web/dist/*
 !web/dist/.keep
 web/node_modules/
 
+# Python SDK
+sdk/python/.venv/
+sdk/python/dist/
+__pycache__/
+.pytest_cache/
+
 # Local data
 *.db
 *.db-wal
 *.db-shm
+*.db.bak
 
 # OS / editors
 .DS_Store

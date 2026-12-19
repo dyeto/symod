@@ -90,15 +90,20 @@ export function TracePage() {
   return (
     <>
       <TopBar>
-        <Link to={backHref} className="inline-flex items-center gap-1.5 text-muted hover:text-foreground">
+        {/* On a phone only the arrow stays, so the trace name keeps room. */}
+        <Link to={backHref} aria-label={`Back to ${backLabel}`} className="inline-flex shrink-0 items-center gap-1.5 text-muted hover:text-foreground">
           <ArrowLeft className="size-3.5" />
-          {backLabel}
+          <span className="hidden sm:inline">{backLabel}</span>
         </Link>
-        <ChevronRight className="size-3.5 text-muted/60" />
+        <ChevronRight className="hidden size-3.5 shrink-0 text-muted/60 sm:block" />
         {trace ? (
           <>
-            <KindIcon kind={trace.root_kind} />
-            <span className="truncate font-semibold">{trace.name}</span>
+            <span className="shrink-0">
+              <KindIcon kind={trace.root_kind} />
+            </span>
+            <span className="min-w-0 truncate font-semibold" title={trace.name}>
+              {trace.name}
+            </span>
           </>
         ) : (
           <span className="font-mono text-muted">{id.slice(0, 12)}…</span>

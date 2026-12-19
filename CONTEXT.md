@@ -16,11 +16,11 @@ Used in my own projects first, then released as open source.
 - **Stack:** Go backend, React + Tailwind + shadcn/ui UI (see ARCHI.md).
 - **Shape:** one Go binary, SQLite, zero config, one port (default `8338`), configured with environment variables.
 - **Distribution:** Docker first; other channels may come later.
-- **Ingest:** OTLP; OpenInference attributes; OTel GenAI (`gen_ai.*`) postponed until that convention is stable. No custom SDK for traces: OpenTelemetry and OpenInference do it. A small Python SDK is planned for experiments.
+- **Ingest:** OTLP; OpenInference attributes; OTel GenAI (`gen_ai.*`) postponed until that convention is stable. Traces need no SDK: OpenTelemetry and OpenInference do it. The Python SDK (`sdk/python`) only wraps them in `register()`, and adds `score()` and `run_experiment()`.
 - **Key UI:** a timeline built for agent and tool calls (LLM → tool → LLM), as polished as Langfuse or better.
 - **Design:** teal accent on a zinc base, Inter + JetBrains Mono (see DESIGN.md).
 - **Security:** accounts in SQLite (no extra service), off by default and turned on with `SYMOD_ENABLE_AUTH=true`. The first account is created from a setup link with a token printed in the log; more accounts with the `symod user` commands, all admins for now (the `users` table has roles). Ingestion uses API keys (`smd_…`, stored hashed), separate from logins. User management in the UI and SSO later. No telemetry, ever.
-- **Scores:** sent by the user's code through `POST /v1/scores` only, not in the traces (as every tool studied does; see `docs/prompts/evals.md`). A value (number or boolean) and/or a label, no declared type; which way is better is a setting per name. Experiments group traces by two root span attributes (`symod.experiment.name`, `symod.experiment.item.id`, as Langfuse's own), set with plain OpenTelemetry today and by a small Python SDK next; Symod stores no datasets and runs nothing.
+- **Scores:** sent by the user's code through `POST /v1/scores` only, not in the traces (as every tool studied does; see `docs/prompts/evals.md`). A value (number or boolean) and/or a label, no declared type; which way is better is a setting per name. Experiments group traces by two root span attributes (`symod.experiment.name`, `symod.experiment.item.id`, as Langfuse's own), set with plain OpenTelemetry or by the Python SDK (`sdk/python`); Symod stores no datasets and runs nothing.
 - **Release:** `ghcr.io/dyeto/symod`, amd64 + arm64, GitHub Actions, semver tags.
 - **MVP scope:** see ARCHI.md › MVP. Local run first; GitHub, CI and publishing later.
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/dyeto/symod/internal/store"
 )
@@ -30,7 +31,19 @@ func (h *handlers) listExperiments(w http.ResponseWriter, r *http.Request) {
 
 // getExperiment serves /api/experiments/{name...}: the name may hold slashes.
 func (h *handlers) getExperiment(w http.ResponseWriter, r *http.Request) {
-	d, err := h.store.GetExperiment(r.Context(), r.PathValue("name"))
+	q := r.URL.Query()
+	sort := q.Get("sort")
+	switch {
+	case sort == "", sort == "item", sort == "duration", sort == "cost", sort == "status",
+		strings.HasPrefix(sort, "score:") && len(sort) > len("score:"):
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "sort must be item, duration, cost, status or score:<name>"})
+		return
+	}
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	d, err := h.store.GetExperiment(r.Context(), r.PathValue("name"), store.ItemOptions{
+		Sort: sort, Desc: q.Get("desc") == "1", Limit: limit, Query: q.Get("q"),
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "experiment not found"})
 		return
@@ -49,7 +62,19 @@ func (h *handlers) compareExperiments(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a and b are required"})
 		return
 	}
-	c, err := h.store.CompareExperiments(r.Context(), a, b)
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	onlyLimit, _ := strconv.Atoi(q.Get("only_limit"))
+	sort := q.Get("sort")
+	switch {
+	case sort == "", sort == "worse", sort == "better", sort == "cost", sort == "duration", sort == "item",
+		strings.HasPrefix(sort, "score:") && len(sort) > len("score:"):
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "sort must be worse, better, item, cost, duration or score:<name>"})
+		return
+	}
+	c, err := h.store.CompareExperiments(r.Context(), a, b, store.CompareOptions{
+		Sort: sort, Reverse: q.Get("reverse") == "1", Limit: limit, OnlyLimit: onlyLimit, Query: q.Get("q"),
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "experiment not found"})
 		return

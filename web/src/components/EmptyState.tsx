@@ -73,7 +73,7 @@ export OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<your API key>` : ""}`,
         {authOn && (
           <p className="mt-4 text-[13px]">
             Authentication is on: create a key in{" "}
-            <Link to="/settings" className="font-medium text-accent hover:underline">
+            <Link to="/settings/api-keys" className="font-medium text-accent hover:underline">
               Settings → API keys
             </Link>{" "}
             and put it in place of <code className="font-mono">&lt;your API key&gt;</code>.

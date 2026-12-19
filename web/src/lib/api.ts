@@ -465,8 +465,11 @@ export interface ExperimentItem {
   scores: Score[];
 }
 
+/** The summary covers every item; items is the page asked. */
 export interface ExperimentDetail {
   experiment: ExperimentSummary;
+  /** Items that match the search (all without one). */
+  matched: number;
   items: ExperimentItem[];
   unassigned: TraceSummary[];
   unassigned_count: number;
@@ -482,13 +485,37 @@ export interface ScoreChange {
   changed: number;
 }
 
+/** One item in both experiments, with how many of its scores got worse or better. */
+export interface ItemPair {
+  item: string;
+  a: ExperimentItem;
+  b: ExperimentItem;
+  worse: number;
+  better: number;
+}
+
+/** Totals and counts cover every item; items and the "only in" lists are the first ones asked. */
 export interface ExperimentComparison {
   a: ExperimentSummary;
   b: ExperimentSummary;
-  items: { item: string; a: ExperimentItem; b: ExperimentItem }[];
+  both: number;
+  /** Items in both that match the search (all without one). */
+  matched: number;
+  items: ItemPair[];
+  only_a_count: number;
+  only_b_count: number;
   only_a: ExperimentItem[];
   only_b: ExperimentItem[];
   changes: ScoreChange[];
+}
+
+/** worse | better | item | cost | duration | score:<name> */
+export interface CompareParams {
+  sort?: string;
+  reverse?: boolean;
+  limit?: number;
+  onlyLimit?: number;
+  q?: string;
 }
 
 export function listExperiments(p: { service?: string; cursor?: string }): Promise<{ experiments: ExperimentSummary[]; next_cursor: string }> {
@@ -499,10 +526,30 @@ export function listExperiments(p: { service?: string; cursor?: string }): Promi
 }
 
 /** The name may hold slashes: the server reads the rest of the path. */
-export function getExperiment(name: string): Promise<ExperimentDetail> {
-  return get(`/api/experiments/${name.split("/").map(encodeURIComponent).join("/")}`);
+/** item | duration | cost | status | score:<name> */
+export interface ItemParams {
+  sort?: string;
+  desc?: boolean;
+  limit?: number;
+  q?: string;
 }
 
-export function compareExperiments(a: string, b: string): Promise<ExperimentComparison> {
-  return get(`/api/experiments/compare?${new URLSearchParams({ a, b })}`);
+export function getExperiment(name: string, p: ItemParams = {}): Promise<ExperimentDetail> {
+  const q = new URLSearchParams();
+  if (p.sort && p.sort !== "item") q.set("sort", p.sort);
+  if (p.desc) q.set("desc", "1");
+  if (p.limit) q.set("limit", String(p.limit));
+  if (p.q) q.set("q", p.q);
+  const qs = q.toString();
+  return get(`/api/experiments/${name.split("/").map(encodeURIComponent).join("/")}${qs ? `?${qs}` : ""}`);
+}
+
+export function compareExperiments(a: string, b: string, p: CompareParams = {}): Promise<ExperimentComparison> {
+  const q = new URLSearchParams({ a, b });
+  if (p.sort) q.set("sort", p.sort);
+  if (p.reverse) q.set("reverse", "1");
+  if (p.limit) q.set("limit", String(p.limit));
+  if (p.onlyLimit) q.set("only_limit", String(p.onlyLimit));
+  if (p.q) q.set("q", p.q);
+  return get(`/api/experiments/compare?${q}`);
 }

@@ -133,6 +133,7 @@ for item in dataset:
 
 - Scores on an item's trace are its item scores; a score for the whole experiment (an F1, a pass rate) is sent with `"experiment": "<name>"` instead of `trace_id`.
 - Run an item again under the same name and its latest trace counts; every run counts in cost and errors.
+- The [Python SDK](sdk/python) does all of this in one call: `symod.run_experiment(name, data, task, scorers=[...])` runs the items concurrently, traces each one, runs your scorers and sends the scores. It also sets up tracing (`symod.register()`) and sends scores (`symod.score()`).
 - The Experiments page lists them with their items, cost, errors, latency and scores. Tick two to compare: totals side by side, then each item `A → B`, green when better and red when worse by the score's direction (set on the Scores page).
 
 ## Configuration

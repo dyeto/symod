@@ -244,7 +244,8 @@ function Avatar({ user }: { user: User }) {
 export function TopBar({ children, plain = false }: { children: ReactNode; plain?: boolean }) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
-      <div className="flex min-w-0 flex-1 items-center gap-2 text-[13px]">{children}</div>
+      {/* min-w-24: the title keeps room; long ones are cut inside. */}
+      <div className="flex min-w-24 flex-1 items-center gap-2 text-[13px]">{children}</div>
       {!plain && (
         <>
           <ProjectSelect />
@@ -281,6 +282,8 @@ function ProjectSelect() {
       value={current}
       options={options}
       icon={<Boxes className="size-3.5 text-muted" />}
+      // Gives way first when the bar is short of room, so the page title stays.
+      className="w-40 min-w-9 shrink"
       onChange={(v) => {
         // Stay on the dashboard, the Scores pages and the experiment list; from a trace,
         // a session, an experiment or a comparison, go to its list.
@@ -304,13 +307,14 @@ function LiveToggle() {
       <button
         onClick={() => setLive(!live)}
         aria-pressed={live}
-        className="inline-flex h-7 cursor-pointer items-center gap-2 rounded-md border px-2.5 text-[13px] hover:bg-surface-2"
+        aria-label={live ? "Live" : "Paused"}
+        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-2 rounded-md border px-2.5 text-[13px] hover:bg-surface-2"
       >
         <span className="relative flex size-2">
           {live && <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />}
           <span className={cn("relative inline-flex size-2 rounded-full", live ? "bg-accent" : "bg-muted")} />
         </span>
-        {live ? "Live" : "Paused"}
+        <span className="hidden sm:inline">{live ? "Live" : "Paused"}</span>
       </button>
     </Tooltip>
   );

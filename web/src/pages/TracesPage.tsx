@@ -15,7 +15,11 @@ import { cn, formatAbsolute, formatDuration, formatRelative, formatTokens } from
 
 const col = createColumnHelper<TraceSummary>();
 
-/** hide: classes that hide a column on narrow screens, so the name keeps room. */
+/**
+ * hide: classes that hide a column when the table is narrow, so the name
+ * keeps about 200px. Container queries on the table's box, not the screen:
+ * the sidebar takes a varying share of it.
+ */
 type ColumnMeta = { className?: string; align?: string; hide?: string };
 
 export function TracesPage() {
@@ -89,13 +93,13 @@ export function TracesPage() {
             col.accessor("service", {
               header: "Project",
               cell: (c) => <span className="truncate text-muted">{c.getValue()}</span>,
-              meta: { className: "w-36" },
+              meta: { className: "w-36", hide: "hidden @4xl:table-cell" },
             }),
           ]),
       col.accessor("end_ns", {
         header: "Duration",
         cell: (c) => <span className="tabular">{formatDuration(c.getValue() - c.row.original.start_ns)}</span>,
-        meta: { className: "w-24 text-right", align: "right" },
+        meta: { className: "w-24 text-right", align: "right", hide: "hidden @lg:table-cell" },
       }),
       col.display({
         id: "steps",
@@ -117,7 +121,7 @@ export function TracesPage() {
             </Tooltip>
           );
         },
-        meta: { className: "w-28", hide: "hidden lg:table-cell" },
+        meta: { className: "w-28", hide: "hidden @5xl:table-cell" },
       }),
       col.display({
         id: "tokens",
@@ -133,7 +137,7 @@ export function TracesPage() {
             </Tooltip>
           );
         },
-        meta: { className: "w-28 text-right", align: "right" },
+        meta: { className: "w-28 text-right", align: "right", hide: "hidden @2xl:table-cell" },
       }),
       col.display({
         id: "cost",
@@ -142,12 +146,12 @@ export function TracesPage() {
           const t = c.row.original;
           return <CostText cost={t.cost} unpriced={t.unpriced} hasTokens={t.tokens_in + t.tokens_out > 0} />;
         },
-        meta: { className: "w-24 text-right", align: "right" },
+        meta: { className: "w-24 text-right", align: "right", hide: "hidden @xl:table-cell" },
       }),
       col.accessor("model", {
         header: "Model",
         cell: (c) => <span className="truncate font-mono text-[12px] text-muted">{c.getValue() || "—"}</span>,
-        meta: { className: "w-44", hide: "hidden xl:table-cell" },
+        meta: { className: "w-44", hide: "hidden @7xl:table-cell" },
       }),
       col.accessor("status", {
         header: "Status",
@@ -279,7 +283,7 @@ export function TracesPage() {
       ) : noTracesAtAll ? (
         <EmptyState />
       ) : (
-        <div className="flex-1 overflow-auto">
+        <div className="@container flex-1 overflow-auto">
           <table className="w-full table-fixed border-collapse text-[13px]">
             <thead className="sticky top-0 z-10 bg-surface">
               {table.getHeaderGroups().map((hg) => (
