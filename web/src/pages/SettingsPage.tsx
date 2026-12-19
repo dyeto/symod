@@ -3,6 +3,7 @@ import { Check, KeyRound, Loader2, Monitor, Moon, Plus, SlidersHorizontal, Sun, 
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Navigate, NavLink, Outlet } from "react-router";
 import { CopyButton } from "@/components/bits";
+import { DocsLink } from "@/components/EmptyState";
 import { TopBar } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -11,6 +12,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { changePassword, createApiKey, deleteApiKey, listApiKeys, revokeApiKey, updateMe, type ApiKey, type User } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { usePrefs, type Theme } from "@/lib/prefs";
+import { SDK_INSTALL } from "@/lib/sdk";
 import { cn, formatAbsolute, formatRelative } from "@/lib/utils";
 import { FormError } from "./AuthPages";
 
@@ -269,65 +271,27 @@ function ApiKeys() {
   );
 }
 
-/** How to use a new key: Python (LangChain) or the standard OTel variables. */
+/** How to use a new key: the Python SDK, which reads it from the environment. */
 function KeySnippets({ apiKey, service }: { apiKey: string; service: string }) {
   const origin = window.location.origin;
-  const snippets = {
-    "Python · LangChain": {
-      hint: "Put the key in your app's .env:",
-      env: `SYMOD_API_KEY=${apiKey}`,
-      code: `import os
-from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from openinference.instrumentation.langchain import LangChainInstrumentor
+  const env = `SYMOD_BASE_URL=${origin}
+SYMOD_API_KEY=${apiKey}
+SYMOD_PROJECT=${service}`;
+  const code = `import symod
 
-provider = TracerProvider(resource=Resource.create({"service.name": ${JSON.stringify(service)}}))
-provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(
-    "${origin}/v1/traces",
-    headers={"Authorization": f"Bearer {os.environ['SYMOD_API_KEY']}"},
-)))
-LangChainInstrumentor().instrument(tracer_provider=provider)`,
-    },
-    "Any OTel SDK": {
-      hint: "Set these variables where your app runs:",
-      env: `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=${origin}/v1/traces
-OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
-OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20${apiKey}
-OTEL_SERVICE_NAME=${service}`,
-      code: "",
-    },
-  };
-  type Tab = keyof typeof snippets;
-  const [tab, setTab] = useState<Tab>("Python · LangChain");
-  const s = snippets[tab];
+symod.register()  # reads SYMOD_BASE_URL, SYMOD_API_KEY and SYMOD_PROJECT`;
   return (
     <div>
-      <div className="mb-2 flex gap-1" role="tablist" aria-label="Snippet">
-        {(Object.keys(snippets) as Tab[]).map((t) => (
-          <button
-            key={t}
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-            className={cn(
-              "h-7 cursor-pointer rounded-md px-2.5 text-[12px] font-medium",
-              tab === t ? "bg-surface-2 text-foreground" : "text-muted hover:text-foreground",
-            )}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
-      <p className="mb-1 text-[12px] text-muted">{s.hint}</p>
-      <Snippet text={s.env} />
-      {s.code && (
-        <>
-          <p className="mt-3 mb-1 text-[12px] text-muted">Then, at startup:</p>
-          <Snippet text={s.code} />
-        </>
-      )}
+      <p className="mb-1 text-[12px] text-muted">Put these in your app's environment (its .env, or your deployment's variables):</p>
+      <Snippet text={env} />
+      <p className="mt-3 mb-1 text-[12px] text-muted">
+        Then, at startup, with <code className="font-mono">{SDK_INSTALL.replace("pip install ", "")}</code> installed:
+      </p>
+      <Snippet text={code} />
+      <p className="mt-3 text-[12px] text-muted">
+        <DocsLink anchor="turn-authentication-on">Another language, or plain OpenTelemetry</DocsLink>: send the key in the{" "}
+        <code className="font-mono">Authorization: Bearer</code> header.
+      </p>
     </div>
   );
 }

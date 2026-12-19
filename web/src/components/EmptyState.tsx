@@ -1,41 +1,18 @@
-import { useState } from "react";
+import type { ReactNode } from "react";
 import { Radio } from "lucide-react";
 import { Link } from "react-router";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
+import { DOCS, SDK_INSTALL, sdkRegister } from "@/lib/sdk";
 import { CopyButton } from "./bits";
 
-/** Shown when no trace has arrived yet: a snippet to copy so the first trace arrives in a minute. */
+/** Shown when no trace has arrived yet: the SDK to install so the first trace arrives in a minute. */
 export function EmptyState() {
   const origin = window.location.origin;
   const authOn = !!useAuth().data?.enabled;
-  const snippets = {
-    "Python · LangChain": {
-      install: "pip install openinference-instrumentation-langchain opentelemetry-sdk opentelemetry-exporter-otlp-proto-http",
-      code: `from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from openinference.instrumentation.langchain import LangChainInstrumentor
+  const code = `${sdkRegister(origin, authOn)}
 
-provider = TracerProvider(resource=Resource.create({"service.name": "my-agent"}))
-provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter("${origin}/v1/traces"${authOn ? `,
-    headers={"Authorization": "Bearer <your API key>"}` : ""})))
-LangChainInstrumentor().instrument(tracer_provider=provider)
-
-# ...then run your LangChain code as usual.`,
-    },
-    "Any OTel SDK": {
-      install: "",
-      code: `export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=${origin}/v1/traces
-export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
-export OTEL_SERVICE_NAME=my-agent${authOn ? `
-export OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<your API key>` : ""}`,
-    },
-  };
-  type Tab = keyof typeof snippets;
-  const [tab, setTab] = useState<Tab>("Python · LangChain");
-  const s = snippets[tab];
+# ...then run your LangChain code as usual.`;
 
   return (
     <div className="flex flex-1 items-start justify-center overflow-auto p-8">
@@ -46,45 +23,44 @@ export OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<your API key>` : ""}`,
           </span>
           <div>
             <h1 className="text-lg font-semibold">Waiting for your first trace</h1>
-            <p className="text-[13px] text-muted">
-              Symod receives OpenTelemetry traces on <code className="font-mono text-foreground">{origin}/v1/traces</code>. Traces show up here
-              live.
-            </p>
+            <p className="text-[13px] text-muted">Install the Python SDK and register it before your agent runs. Traces show up here live.</p>
           </div>
         </div>
         <div className="overflow-hidden rounded-lg border">
-          <div className="flex border-b bg-surface px-2">
-            {(Object.keys(snippets) as Tab[]).map((t) => (
-              <button
-                key={t}
-                onClick={() => setTab(t)}
-                className={cn(
-                  "-mb-px cursor-pointer border-b-2 px-3 py-2 text-[13px] font-medium",
-                  tab === t ? "border-accent text-foreground" : "border-transparent text-muted hover:text-foreground",
-                )}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-          {s.install && <Code text={s.install} prompt />}
-          <Code text={s.code} />
+          <Code text={SDK_INSTALL} prompt />
+          <Code text={code} />
         </div>
-        {authOn && (
-          <p className="mt-4 text-[13px]">
-            Authentication is on: create a key in{" "}
-            <Link to="/settings/api-keys" className="font-medium text-accent hover:underline">
-              Settings → API keys
-            </Link>{" "}
-            and put it in place of <code className="font-mono">&lt;your API key&gt;</code>.
-          </p>
-        )}
+        <AuthNote />
         <p className="mt-4 text-[12px] text-muted">
-          Supports OpenInference instrumentors (LangChain, LlamaIndex, OpenAI, Anthropic, LiteLLM…). Spans from other instrumentors are kept and
-          shown as generic spans.
+          For the OpenAI or Anthropic SDK, install <code className="font-mono">symod[openai]</code> or <code className="font-mono">symod[anthropic]</code>.{" "}
+          <DocsLink anchor="send-traces-from-your-app">Another language, or plain OpenTelemetry</DocsLink>: Symod receives OTLP traces on{" "}
+          <code className="font-mono">{origin}/v1/traces</code>.
         </p>
       </div>
     </div>
+  );
+}
+
+/** When auth is on: where to get the key the snippet needs. */
+export function AuthNote() {
+  if (!useAuth().data?.enabled) return null;
+  return (
+    <p className="mt-4 text-[13px]">
+      Authentication is on: create a key in{" "}
+      <Link to="/settings/api-keys" className="font-medium text-accent hover:underline">
+        Settings → API keys
+      </Link>{" "}
+      and put it in place of <code className="font-mono">&lt;your API key&gt;</code>.
+    </p>
+  );
+}
+
+/** A link to a section of the README on GitHub. */
+export function DocsLink({ anchor, children }: { anchor: string; children: ReactNode }) {
+  return (
+    <a href={`${DOCS}#${anchor}`} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+      {children}
+    </a>
   );
 }
 
