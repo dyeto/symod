@@ -39,7 +39,7 @@ func applyOpenInference(sp *model.Span, attrs map[string]any) {
 	p.Output = takeString(attrs, "output.value")
 	p.OutputMime = takeString(attrs, "output.mime_type")
 
-	sp.Model = str(attrs["llm.model_name"])
+	sp.Model = spanModel(attrs)
 	sp.TokensIn = toInt(attrs["llm.token_count.prompt"])
 	sp.TokensOut = toInt(attrs["llm.token_count.completion"])
 	sp.CacheRead = toInt(attrs["llm.token_count.prompt_details.cache_read"])
@@ -53,6 +53,7 @@ func applyOpenInference(sp *model.Span, attrs map[string]any) {
 	p.MessagesIn = takeMessages(attrs, "llm.input_messages.")
 	p.MessagesOut = takeMessages(attrs, "llm.output_messages.")
 	p.Documents = takeDocuments(attrs, "retrieval.documents.")
+	dropVectors(sp, attrs)
 
 	if name := str(attrs["tool.name"]); name != "" || sp.Kind == model.KindTool {
 		if name == "" {

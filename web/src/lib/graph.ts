@@ -165,18 +165,23 @@ function innerSteps(n: SpanNode): Span[] {
   return n.children.flatMap((c) => (isWrapper(c.span) ? innerSteps(c) : [c.span]));
 }
 
-/** Tokens and cost of the LLM and embedding calls in a step. */
+const hasUsage = (s: Span) => s.tokens_in + s.tokens_out > 0 || s.cost !== undefined;
+
+/** Tokens and cost of the LLM and embedding calls in a step. An LLM span
+ * inside an LLM span with usage is the same call traced twice (LangChain's
+ * instrumentation and the provider's): counted once, as on the server. */
 function usage(n: SpanNode): Usage {
   const total = { tokens: 0, cost: 0, unpriced: 0 };
-  const walk = (m: SpanNode) => {
+  const walk = (m: SpanNode, parent?: Span) => {
     const s = m.span;
-    if (!isWrapper(s) && s.kind !== "agent") {
+    const dup = s.kind === "llm" && parent?.kind === "llm" && hasUsage(parent);
+    if (!dup && !isWrapper(s) && s.kind !== "agent") {
       const tokens = s.tokens_in + s.tokens_out;
       total.tokens += tokens;
       total.cost += s.cost ?? 0;
       if (tokens > 0 && s.cost === undefined) total.unpriced++;
     }
-    m.children.forEach(walk);
+    m.children.forEach((c) => walk(c, s));
   };
   walk(n);
   return total;

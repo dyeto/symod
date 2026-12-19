@@ -209,6 +209,19 @@ func (s *Store) Insert(ctx context.Context, spans []model.Span, nowNs int64) err
 	return tx.Commit()
 }
 
+// One model call can be traced twice: by LangChain's instrumentation and,
+// inside it, by the provider's (OpenAI, Anthropic), as an LLM span within an
+// LLM span. Totals count it once, as the outer span, unless the outer one
+// carries no usage. These conditions take the spans of a query as s.
+const (
+	// nestedLLM: an LLM span inside an LLM span. Not counted as a call.
+	nestedLLM = `(s.kind = 'llm' AND EXISTS (SELECT 1 FROM spans p WHERE p.trace_id = s.trace_id
+		AND p.span_id = s.parent_id AND p.kind = 'llm'))`
+	// dupUsage: a nested LLM span whose parent has usage. Its tokens and cost are not counted.
+	dupUsage = `(s.kind = 'llm' AND EXISTS (SELECT 1 FROM spans p WHERE p.trace_id = s.trace_id
+		AND p.span_id = s.parent_id AND p.kind = 'llm' AND (p.tokens_in + p.tokens_out > 0 OR p.cost IS NOT NULL)))`
+)
+
 // refreshTrace recomputes a trace summary from its spans. Spans may arrive in
 // any order and in several batches, so the summary is always rebuilt whole.
 // The root is the earliest span without a parent in the trace, or else the
@@ -226,15 +239,16 @@ func refreshTrace(ctx context.Context, tx *sql.Tx, traceID string, nowNs int64) 
 			CASE WHEN SUM(s.status = 'error') > 0 THEN 'error'
 			     WHEN SUM(s.status = 'ok') > 0 THEN 'ok' ELSE 'unset' END,
 			COUNT(*),
-			SUM(s.kind = 'llm'), SUM(s.kind = 'tool'),
-			SUM(s.tokens_in), SUM(s.tokens_out),
+			SUM(s.kind = 'llm' AND NOT `+nestedLLM+`), SUM(s.kind = 'tool'),
+			SUM(CASE WHEN `+dupUsage+` THEN 0 ELSE s.tokens_in END),
+			SUM(CASE WHEN `+dupUsage+` THEN 0 ELSE s.tokens_out END),
 			COALESCE((SELECT model FROM spans WHERE trace_id = s.trace_id AND model != ''
 			          ORDER BY start_ns LIMIT 1), ''),
 			COALESCE((SELECT session_id FROM spans WHERE trace_id = s.trace_id AND session_id != ''
 			          ORDER BY start_ns LIMIT 1), ''),
 			COALESCE((SELECT ingested_at FROM traces WHERE trace_id = s.trace_id), ?2),
-			COALESCE(SUM(s.cost), 0),
-			SUM(s.tokens_in + s.tokens_out > 0 AND s.cost IS NULL),
+			COALESCE(SUM(CASE WHEN `+dupUsage+` THEN 0 ELSE s.cost END), 0),
+			SUM(s.tokens_in + s.tokens_out > 0 AND s.cost IS NULL AND NOT `+dupUsage+`),
 			COALESCE((SELECT experiment FROM spans WHERE trace_id = s.trace_id AND experiment != ''
 			          ORDER BY start_ns LIMIT 1), ''),
 			COALESCE((SELECT item FROM spans WHERE trace_id = s.trace_id AND item != ''
