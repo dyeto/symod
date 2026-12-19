@@ -103,7 +103,9 @@ func (s *Store) PutScores(ctx context.Context, scores []ScoreWrite, nowNs int64)
 	// other writers (the span writer, API key updates) up to the busy timeout.
 	// A deferred transaction would read first, then fail with SQLITE_BUSY
 	// when another write commits before its own; and two first scores of a
-	// name could both pass the check.
+	// name could both pass the check. writeMu queues it with the span writer.
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	tx, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
@@ -166,6 +168,8 @@ func (s *Store) PutScores(ctx context.Context, scores []ScoreWrite, nowNs int64)
 
 // DeleteScore deletes one score. It returns false if there was none.
 func (s *Store) DeleteScore(ctx context.Context, scope, target, spanID, name string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	res, err := s.db.ExecContext(ctx, `DELETE FROM scores WHERE scope = ? AND target = ? AND span_id = ? AND name = ?`,
 		scope, target, spanID, name)
 	if err != nil {

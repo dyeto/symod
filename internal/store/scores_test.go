@@ -32,7 +32,7 @@ func TestScoresWhileIngesting(t *testing.T) {
 			default:
 			}
 			var spans []model.Span
-			for j := 0; j < 50; j++ {
+			for j := 0; j < 10; j++ {
 				spans = append(spans, model.Span{TraceID: fmt.Sprintf("%032x", i), SpanID: fmt.Sprintf("%016x", j+1),
 					Name: "s", Kind: model.KindSpan, Service: "svc", StartNs: 1, EndNs: 2, Status: model.StatusOK})
 			}
@@ -40,10 +40,6 @@ func TestScoresWhileIngesting(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			// A short pause, like real traffic: without it the writer holds the
-			// lock almost all the time, and under -race on a busy machine a score
-			// can wait past busy_timeout, which tests the machine, not the code.
-			time.Sleep(time.Millisecond)
 		}
 	}()
 	one := 1.0
