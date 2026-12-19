@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import { FlaskConical, Gauge, Loader2, Sparkles, Wrench, X } from "lucide-react";
+import { FlaskConical, Gauge, Loader2, Search, Sparkles, Wrench, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { CostText, KindIcon, Kbd, StatusCell } from "@/components/bits";
@@ -33,11 +33,12 @@ export function TracesPage() {
   const scoreKey = score ? conditionText(score) : "";
   const experiment = params.get("experiment") ?? "";
   const item = experiment ? (params.get("item") ?? "") : "";
+  const q = params.get("q") ?? "";
   const live = useLiveInterval();
 
   const query = useInfiniteQuery({
-    queryKey: ["traces", service, status, tool, toolFailed, scoreKey, experiment, item],
-    queryFn: ({ pageParam }) => listTraces({ service, status, tool, toolFailed, score, experiment, item, cursor: pageParam }),
+    queryKey: ["traces", service, status, tool, toolFailed, scoreKey, experiment, item, q],
+    queryFn: ({ pageParam }) => listTraces({ service, status, tool, toolFailed, score, experiment, item, q, cursor: pageParam }),
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor || undefined,
     refetchInterval: live,
@@ -58,7 +59,7 @@ export function TracesPage() {
   }, [traces, query.data]);
   useEffect(() => {
     seen.current = null; // filters changed: what is listed is not "new"
-  }, [service, status, tool, toolFailed, scoreKey, experiment, item]);
+  }, [service, status, tool, toolFailed, scoreKey, experiment, item, q]);
 
   // Re-render every 15s so relative times stay current.
   const [now, setNow] = useState(Date.now());
@@ -211,7 +212,21 @@ export function TracesPage() {
     setParams(next);
   };
 
-  const noTracesAtAll = query.isSuccess && traces.length === 0 && !service && !status && !tool && !score && !experiment;
+  // The search box updates the URL once typing pauses.
+  const [text, setText] = useState(q);
+  useEffect(() => setText(q), [q]);
+  useEffect(() => {
+    if (text.trim() === q) return;
+    const id = setTimeout(() => {
+      const next = new URLSearchParams(params);
+      if (text.trim()) next.set("q", text.trim());
+      else next.delete("q");
+      setParams(next, { replace: true });
+    }, 300);
+    return () => clearTimeout(id);
+  }, [text, q, params, setParams]);
+
+  const noTracesAtAll = query.isSuccess && traces.length === 0 && !service && !status && !tool && !score && !experiment && !q;
 
   return (
     <>
@@ -236,6 +251,18 @@ export function TracesPage() {
             </button>
           ))}
         </div>
+        <label className="ml-2 flex h-7 w-56 min-w-24 shrink items-center gap-1.5 rounded-md border bg-background px-2 focus-within:border-accent">
+          <Search className="size-3.5 shrink-0 text-muted" />
+          <input
+            type="search"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setText("")}
+            placeholder="Name, ID, session, model"
+            aria-label="Search traces by name, ID, session or model"
+            className="min-w-0 flex-1 bg-transparent text-[12px] outline-none"
+          />
+        </label>
         {tool && (
           <span className="ml-2 inline-flex h-6 min-w-0 items-center gap-1.5 rounded-md border bg-surface pr-0.5 pl-2 text-[12px]">
             <Wrench className="size-3 shrink-0 text-kind-tool" />
@@ -328,7 +355,7 @@ export function TracesPage() {
             </tbody>
           </table>
           {traces.length === 0 && (
-            <div className="p-10 text-center text-[13px] text-muted">No traces match these filters.</div>
+            <div className="p-10 text-center text-[13px] text-muted">{q ? `No trace name, ID, session or model contains “${q}”.` : "No traces match these filters."}</div>
           )}
           {query.hasNextPage && (
             <div className="flex justify-center p-4">
