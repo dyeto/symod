@@ -1,15 +1,16 @@
 import { AlertCircle } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import type { Span, TraceSummary } from "@/lib/api";
+import type { Score, Span, TraceSummary } from "@/lib/api";
 import { cn, formatAbsolute, formatCost, formatDuration } from "@/lib/utils";
 import { CopyButton, KindBadge, TruncatedBadge } from "./bits";
 import { Documents, Messages, Section, TextOrJson, ToolCallView } from "./Content";
 import { JsonView } from "./JsonView";
+import { ScoreChips } from "./ScoreChips";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
 type Tab = "input" | "output" | "attributes" | "events";
 
-export function SpanPanel({ span, trace, spans }: { span: Span; trace: TraceSummary; spans: Span[] }) {
+export function SpanPanel({ span, trace, spans, scores = [] }: { span: Span; trace: TraceSummary; spans: Span[]; scores?: Score[] }) {
   const p = span.payload;
   const events = p.events ?? [];
   const [tab, setTab] = useState<Tab>("input");
@@ -51,6 +52,7 @@ export function SpanPanel({ span, trace, spans }: { span: Span; trace: TraceSumm
           {span.cost !== undefined && <Meta label="Cost">{formatCost(span.cost)}</Meta>}
           {span.service !== trace.service && <Meta label="Service">{span.service}</Meta>}
         </div>
+        <ScoreChips scores={scores} className="mt-2" />
         {span.status === "error" && (
           <div className="mt-3 rounded-md border border-danger/30 bg-danger-soft px-3 py-2 text-[13px]">
             <div className="flex items-center gap-1.5 font-medium text-danger">

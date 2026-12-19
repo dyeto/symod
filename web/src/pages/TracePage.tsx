@@ -1,14 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowLeft, ChevronRight, Loader2, MessagesSquare } from "lucide-react";
+import { AlertCircle, ArrowLeft, ChevronRight, FlaskConical, Loader2, MessagesSquare } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { CopyButton, KindIcon, Kbd } from "@/components/bits";
 import { TopBar } from "@/components/Layout";
+import { experimentPath } from "@/lib/experiments";
+import { ScoreChips } from "@/components/ScoreChips";
 import { SpanPanel } from "@/components/SpanPanel";
 import { TraceGraph, useGraphMode } from "@/components/TraceGraph";
 import { Tooltip } from "@/components/ui/tooltip";
-import { ApiError, getTrace, type Span, type TraceSummary } from "@/lib/api";
+import { ApiError, getTrace, type Score, type Span, type TraceSummary } from "@/lib/api";
 import { kindStyle } from "@/lib/kinds";
 import { useLiveInterval } from "@/lib/prefs";
 import { buildTree, flatten, type SpanNode } from "@/lib/tree";
@@ -88,15 +90,20 @@ export function TracePage() {
   return (
     <>
       <TopBar>
-        <Link to={backHref} className="inline-flex items-center gap-1.5 text-muted hover:text-foreground">
+        {/* On a phone only the arrow stays, so the trace name keeps room. */}
+        <Link to={backHref} aria-label={`Back to ${backLabel}`} className="inline-flex shrink-0 items-center gap-1.5 text-muted hover:text-foreground">
           <ArrowLeft className="size-3.5" />
-          {backLabel}
+          <span className="hidden sm:inline">{backLabel}</span>
         </Link>
-        <ChevronRight className="size-3.5 text-muted/60" />
+        <ChevronRight className="hidden size-3.5 shrink-0 text-muted/60 sm:block" />
         {trace ? (
           <>
-            <KindIcon kind={trace.root_kind} />
-            <span className="truncate font-semibold">{trace.name}</span>
+            <span className="shrink-0">
+              <KindIcon kind={trace.root_kind} />
+            </span>
+            <span className="min-w-0 truncate font-semibold" title={trace.name}>
+              {trace.name}
+            </span>
           </>
         ) : (
           <span className="font-mono text-muted">{id.slice(0, 12)}…</span>
@@ -118,6 +125,7 @@ export function TracePage() {
       ) : (
         <>
           <Summary trace={query.data.trace} />
+          <TraceScores scores={query.data.scores.filter((sc) => sc.scope === "trace")} service={service} />
           <LoopStrip spans={spans} selectedId={selected?.span_id} onSelect={select} />
           <PanelGroup direction="horizontal" autoSaveId="symod-trace-split" className="min-h-0 flex-1">
             <Panel defaultSize={50} minSize={28}>
@@ -153,7 +161,14 @@ export function TracePage() {
             </Panel>
             <PanelResizeHandle className="w-px bg-border transition-colors hover:bg-accent data-[resize-handle-state=drag]:bg-accent" />
             <Panel defaultSize={50} minSize={30}>
-              {selected ? <SpanPanel span={selected} trace={query.data.trace} spans={spans} /> : null}
+              {selected ? (
+                <SpanPanel
+                  span={selected}
+                  trace={query.data.trace}
+                  spans={spans}
+                  scores={query.data.scores.filter((sc) => sc.scope === "span" && sc.span_id === selected.span_id)}
+                />
+              ) : null}
             </Panel>
           </PanelGroup>
         </>
@@ -211,10 +226,32 @@ function Summary({ trace }: { trace: TraceSummary }) {
           </Link>
         </Tooltip>
       )}
+      {trace.experiment && (
+        <Tooltip content={trace.item ? `Item ${trace.item} of this experiment` : "Open the experiment"}>
+          <Link
+            to={experimentPath(trace.experiment)}
+            className="inline-flex min-w-0 items-center gap-1.5 rounded hover:text-accent hover:underline"
+          >
+            <FlaskConical className="size-3.5 shrink-0 text-muted" />
+            <span className="truncate font-mono">{trace.experiment}</span>
+            {trace.item && <span className="shrink-0 font-mono text-muted">· {trace.item}</span>}
+          </Link>
+        </Tooltip>
+      )}
       <span className="ml-auto inline-flex items-center gap-1 font-mono text-muted" title={trace.trace_id}>
         {trace.trace_id.slice(0, 12)}…
         <CopyButton text={trace.trace_id} className="size-5" label="Copy trace ID" />
       </span>
+    </div>
+  );
+}
+
+function TraceScores({ scores, service }: { scores: Score[]; service: string | null }) {
+  if (scores.length === 0) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b px-4 py-1.5">
+      <span className="mr-1 text-[11px] font-semibold tracking-wide text-muted uppercase">Scores</span>
+      <ScoreChips scores={scores} service={service} />
     </div>
   );
 }

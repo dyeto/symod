@@ -142,8 +142,7 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (*SessionSumma
 	if err != nil {
 		return nil, nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT trace_id, name, service, root_kind, start_ns, end_ns,
-		status, span_count, llm_count, tool_count, tokens_in, tokens_out, model, session_id, cost, unpriced
+	rows, err := s.db.QueryContext(ctx, `SELECT `+traceCols+`
 		FROM traces WHERE session_id = ? ORDER BY start_ns, trace_id LIMIT ?`, sessionID, MaxTurns)
 	if err != nil {
 		return nil, nil, err
@@ -151,9 +150,7 @@ func (s *Store) GetSession(ctx context.Context, sessionID string) (*SessionSumma
 	turns := []Turn{}
 	for rows.Next() {
 		var t Turn
-		if err := rows.Scan(&t.TraceID, &t.Name, &t.Service, &t.RootKind, &t.StartNs, &t.EndNs,
-			&t.Status, &t.SpanCount, &t.LLMCount, &t.ToolCount, &t.TokensIn, &t.TokensOut,
-			&t.Model, &t.SessionID, &t.Cost, &t.Unpriced); err != nil {
+		if err := scanTrace(rows, &t.TraceSummary); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}

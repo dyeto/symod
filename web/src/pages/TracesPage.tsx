@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import { Loader2, Sparkles, Wrench, X } from "lucide-react";
+import { FlaskConical, Gauge, Loader2, Sparkles, Wrench, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { CostText, KindIcon, Kbd, StatusCell } from "@/components/bits";
@@ -10,11 +10,16 @@ import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { listTraces, type TraceSummary } from "@/lib/api";
 import { useLiveInterval } from "@/lib/prefs";
+import { conditionText, readCondition } from "@/lib/scores";
 import { cn, formatAbsolute, formatDuration, formatRelative, formatTokens } from "@/lib/utils";
 
 const col = createColumnHelper<TraceSummary>();
 
-/** hide: classes that hide a column on narrow screens, so the name keeps room. */
+/**
+ * hide: classes that hide a column when the table is narrow, so the name
+ * keeps about 200px. Container queries on the table's box, not the screen:
+ * the sidebar takes a varying share of it.
+ */
 type ColumnMeta = { className?: string; align?: string; hide?: string };
 
 export function TracesPage() {
@@ -24,11 +29,15 @@ export function TracesPage() {
   const status = params.get("status") === "error" ? "error" : "";
   const tool = params.get("tool") ?? "";
   const toolFailed = tool !== "" && params.get("tool_failed") === "1";
+  const score = readCondition(params);
+  const scoreKey = score ? conditionText(score) : "";
+  const experiment = params.get("experiment") ?? "";
+  const item = experiment ? (params.get("item") ?? "") : "";
   const live = useLiveInterval();
 
   const query = useInfiniteQuery({
-    queryKey: ["traces", service, status, tool, toolFailed],
-    queryFn: ({ pageParam }) => listTraces({ service, status, tool, toolFailed, cursor: pageParam }),
+    queryKey: ["traces", service, status, tool, toolFailed, scoreKey, experiment, item],
+    queryFn: ({ pageParam }) => listTraces({ service, status, tool, toolFailed, score, experiment, item, cursor: pageParam }),
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor || undefined,
     refetchInterval: live,
@@ -49,7 +58,7 @@ export function TracesPage() {
   }, [traces, query.data]);
   useEffect(() => {
     seen.current = null; // filters changed: what is listed is not "new"
-  }, [service, status, tool, toolFailed]);
+  }, [service, status, tool, toolFailed, scoreKey, experiment, item]);
 
   // Re-render every 15s so relative times stay current.
   const [now, setNow] = useState(Date.now());
@@ -84,13 +93,13 @@ export function TracesPage() {
             col.accessor("service", {
               header: "Project",
               cell: (c) => <span className="truncate text-muted">{c.getValue()}</span>,
-              meta: { className: "w-36" },
+              meta: { className: "w-36", hide: "hidden @4xl:table-cell" },
             }),
           ]),
       col.accessor("end_ns", {
         header: "Duration",
         cell: (c) => <span className="tabular">{formatDuration(c.getValue() - c.row.original.start_ns)}</span>,
-        meta: { className: "w-24 text-right", align: "right" },
+        meta: { className: "w-24 text-right", align: "right", hide: "hidden @lg:table-cell" },
       }),
       col.display({
         id: "steps",
@@ -112,7 +121,7 @@ export function TracesPage() {
             </Tooltip>
           );
         },
-        meta: { className: "w-28", hide: "hidden lg:table-cell" },
+        meta: { className: "w-28", hide: "hidden @5xl:table-cell" },
       }),
       col.display({
         id: "tokens",
@@ -128,7 +137,7 @@ export function TracesPage() {
             </Tooltip>
           );
         },
-        meta: { className: "w-28 text-right", align: "right" },
+        meta: { className: "w-28 text-right", align: "right", hide: "hidden @2xl:table-cell" },
       }),
       col.display({
         id: "cost",
@@ -137,12 +146,12 @@ export function TracesPage() {
           const t = c.row.original;
           return <CostText cost={t.cost} unpriced={t.unpriced} hasTokens={t.tokens_in + t.tokens_out > 0} />;
         },
-        meta: { className: "w-24 text-right", align: "right" },
+        meta: { className: "w-24 text-right", align: "right", hide: "hidden @xl:table-cell" },
       }),
       col.accessor("model", {
         header: "Model",
         cell: (c) => <span className="truncate font-mono text-[12px] text-muted">{c.getValue() || "—"}</span>,
-        meta: { className: "w-44", hide: "hidden xl:table-cell" },
+        meta: { className: "w-44", hide: "hidden @7xl:table-cell" },
       }),
       col.accessor("status", {
         header: "Status",
@@ -189,7 +198,20 @@ export function TracesPage() {
     setParams(next);
   };
 
-  const noTracesAtAll = query.isSuccess && traces.length === 0 && !service && !status && !tool;
+  const clearScore = () => {
+    const next = new URLSearchParams(params);
+    for (const k of ["score", "lt", "lte", "gt", "gte", "eq", "label"]) next.delete(k);
+    setParams(next);
+  };
+
+  const clearExperiment = () => {
+    const next = new URLSearchParams(params);
+    next.delete("experiment");
+    next.delete("item");
+    setParams(next);
+  };
+
+  const noTracesAtAll = query.isSuccess && traces.length === 0 && !service && !status && !tool && !score && !experiment;
 
   return (
     <>
@@ -225,6 +247,27 @@ export function TracesPage() {
             </button>
           </span>
         )}
+        {score && (
+          <span className="ml-2 inline-flex h-6 min-w-0 items-center gap-1.5 rounded-md border bg-surface pr-0.5 pl-2 text-[12px]">
+            <Gauge className="size-3 shrink-0 text-muted" />
+            <span className="truncate font-mono">{conditionText(score)}</span>
+            <button onClick={clearScore} aria-label="Remove score filter" className="flex size-5 cursor-pointer items-center justify-center rounded text-muted hover:text-foreground">
+              <X className="size-3" />
+            </button>
+          </span>
+        )}
+        {experiment && (
+          <span className="ml-2 inline-flex h-6 min-w-0 items-center gap-1.5 rounded-md border bg-surface pr-0.5 pl-2 text-[12px]">
+            <FlaskConical className="size-3 shrink-0 text-muted" />
+            <span className="truncate font-mono">
+              {experiment}
+              {item && <span className="text-muted"> · {item}</span>}
+            </span>
+            <button onClick={clearExperiment} aria-label="Remove experiment filter" className="flex size-5 cursor-pointer items-center justify-center rounded text-muted hover:text-foreground">
+              <X className="size-3" />
+            </button>
+          </span>
+        )}
         <span className="ml-auto hidden items-center gap-1 text-[12px] text-muted lg:inline-flex">
           <Kbd>j</Kbd>
           <Kbd>k</Kbd> to move, <Kbd>↵</Kbd> to open
@@ -240,7 +283,7 @@ export function TracesPage() {
       ) : noTracesAtAll ? (
         <EmptyState />
       ) : (
-        <div className="flex-1 overflow-auto">
+        <div className="@container flex-1 overflow-auto">
           <table className="w-full table-fixed border-collapse text-[13px]">
             <thead className="sticky top-0 z-10 bg-surface">
               {table.getHeaderGroups().map((hg) => (

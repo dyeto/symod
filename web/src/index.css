@@ -7,6 +7,8 @@
 
 /* Design tokens: see DESIGN.md. */
 :root {
+  /* Native controls and scrollbars follow the theme (else Chrome draws light ones in dark mode). */
+  color-scheme: light;
   --background: #ffffff;
   --surface: #fafafa;
   --surface-2: #f4f4f5;
@@ -30,9 +32,22 @@
   --series-out: #f47230;
   --series-neutral: #a1a1aa;
   --grid: #f0f0f2;
+
+  /* Categorical slots for score labels, validated (see DESIGN.md); 1 and 2 are series-in and series-out. */
+  --cat-1: #257de0;
+  --cat-2: #f47230;
+  --cat-3: #00b894;
+  --cat-4: #f2a600;
+  --cat-5: #ee7fac;
+  --cat-6: #008a17;
+  --cat-7: #6a4ce2;
+  --cat-8: #ec4647;
+  /* A score change for the better (for the worse is danger). */
+  --good: #15803d;
 }
 
 .dark {
+  color-scheme: dark;
   --background: #09090b;
   --surface: #18181b;
   --surface-2: #1f1f23;
@@ -49,6 +64,16 @@
   --series-out: #e76624;
   --series-neutral: #52525b;
   --grid: #222226;
+
+  --cat-1: #338ced;
+  --cat-2: #e76624;
+  --cat-3: #00a888;
+  --cat-4: #d28e05;
+  --cat-5: #e24d8b;
+  --cat-6: #0aac23;
+  --cat-7: #9887ef;
+  --cat-8: #eb6263;
+  --good: #4ade80;
 }
 
 @theme inline {
@@ -62,6 +87,7 @@
   --color-accent-soft: var(--accent-soft);
   --color-accent-foreground: var(--accent-foreground);
   --color-danger: var(--danger);
+  --color-good: var(--good);
   --color-danger-soft: var(--danger-soft);
   --color-kind-llm: var(--kind-llm);
   --color-kind-tool: var(--kind-tool);
@@ -109,4 +135,17 @@
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
+}
+
+/*
+ * Thin scrollbars in the border color, where the system shows them always
+ * (Windows, Linux, macOS set to always show them); macOS overlay scrollbars
+ * are left as they are.
+ */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+*:hover {
+  scrollbar-color: var(--muted) transparent;
 }

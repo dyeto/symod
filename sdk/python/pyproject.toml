@@ -1,0 +1,39 @@
+[project]
+name = "symod"
+version = "0.1.0"
+description = "Send traces, scores and experiments to Symod, a self-hosted monitor for LLM and tool calls"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Donatien YETO" }]
+keywords = ["llm", "observability", "opentelemetry", "openinference", "evaluation"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Libraries",
+]
+dependencies = [
+  "opentelemetry-sdk>=1.27",
+  "opentelemetry-exporter-otlp-proto-http>=1.27",
+  "openinference-instrumentation>=0.1.20",
+]
+
+[project.optional-dependencies]
+langchain = ["openinference-instrumentation-langchain"]
+openai = ["openinference-instrumentation-openai"]
+anthropic = ["openinference-instrumentation-anthropic"]
+test = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://github.com/dyeto/symod"
+Source = "https://github.com/dyeto/symod/tree/main/sdk/python"
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/symod"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

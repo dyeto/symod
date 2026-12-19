@@ -4,6 +4,7 @@ import {
   Boxes,
   LayoutDashboard,
   FlaskConical,
+  Gauge,
   LogOut,
   MessagesSquare,
   Settings,
@@ -61,7 +62,9 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
         <NavItem to={`/dashboard${q}`} icon={<LayoutDashboard />} label="Dashboard" collapsed={collapsed} />
         <NavItem to={`/traces${q}`} icon={<Activity />} label="Traces" collapsed={collapsed} />
         <NavItem to={`/sessions${q}`} icon={<MessagesSquare />} label="Sessions" collapsed={collapsed} />
-        <NavItem icon={<FlaskConical />} label="Evals" collapsed={collapsed} soon />
+        <NavSection label="Evaluation" collapsed={collapsed} />
+        <NavItem to={`/scores${q}`} icon={<Gauge />} label="Scores" collapsed={collapsed} />
+        <NavItem to={`/experiments${q}`} icon={<FlaskConical />} label="Experiments" collapsed={collapsed} />
       </nav>
       <div className="flex flex-col gap-0.5 border-t p-2">
         <NavItem to="/settings" icon={<Settings />} label="Settings" collapsed={collapsed} />
@@ -126,6 +129,12 @@ export function Logo() {
       <circle cx="16" cy="16" r="3.6" className="fill-accent-foreground" />
     </svg>
   );
+}
+
+/** A small grey title over a group of items; a thin line when collapsed. */
+function NavSection({ label, collapsed }: { label: string; collapsed: boolean }) {
+  if (collapsed) return <div className="mx-1 my-2 border-t" aria-hidden />;
+  return <div className="px-2 pt-4 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">{label}</div>;
 }
 
 const navBase = "flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] [&_svg]:size-4 [&_svg]:shrink-0";
@@ -235,7 +244,8 @@ function Avatar({ user }: { user: User }) {
 export function TopBar({ children, plain = false }: { children: ReactNode; plain?: boolean }) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
-      <div className="flex min-w-0 flex-1 items-center gap-2 text-[13px]">{children}</div>
+      {/* min-w-24: the title keeps room; long ones are cut inside. */}
+      <div className="flex min-w-24 flex-1 items-center gap-2 text-[13px]">{children}</div>
       {!plain && (
         <>
           <ProjectSelect />
@@ -272,9 +282,14 @@ function ProjectSelect() {
       value={current}
       options={options}
       icon={<Boxes className="size-3.5 text-muted" />}
+      // Gives way first when the bar is short of room, so the page title stays.
+      className="w-40 min-w-9 shrink"
       onChange={(v) => {
-        // Stay on the dashboard or a list; from a trace or a session, go to its list.
-        const page = pathname === "/dashboard" ? "/dashboard" : pathname.startsWith("/sessions") ? "/sessions" : "/traces";
+        // Stay on the dashboard, the Scores pages and the experiment list; from a trace,
+        // a session, an experiment or a comparison, go to its list.
+        const stay = pathname === "/dashboard" || pathname === "/scores" || pathname.startsWith("/scores/") || pathname === "/experiments";
+        const list = pathname.startsWith("/experiments") ? "/experiments" : pathname.startsWith("/sessions") ? "/sessions" : "/traces";
+        const page = stay ? pathname : list;
         const next = new URLSearchParams(pathname === page ? params : undefined);
         if (v === ALL) next.delete("service");
         else next.set("service", v);
@@ -292,13 +307,14 @@ function LiveToggle() {
       <button
         onClick={() => setLive(!live)}
         aria-pressed={live}
-        className="inline-flex h-7 cursor-pointer items-center gap-2 rounded-md border px-2.5 text-[13px] hover:bg-surface-2"
+        aria-label={live ? "Live" : "Paused"}
+        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-2 rounded-md border px-2.5 text-[13px] hover:bg-surface-2"
       >
         <span className="relative flex size-2">
           {live && <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60" />}
           <span className={cn("relative inline-flex size-2 rounded-full", live ? "bg-accent" : "bg-muted")} />
         </span>
-        {live ? "Live" : "Paused"}
+        <span className="hidden sm:inline">{live ? "Live" : "Paused"}</span>
       </button>
     </Tooltip>
   );

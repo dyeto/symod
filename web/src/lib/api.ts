@@ -32,6 +32,9 @@ export interface TraceSummary {
   /** USD; spans without a known price are left out and counted in unpriced. */
   cost: number;
   unpriced: number;
+  /** From symod.experiment.name and symod.experiment.item.id on the root span. */
+  experiment?: string;
+  item?: string;
 }
 
 export interface ToolCall {
@@ -97,6 +100,23 @@ export interface TraceList {
 export interface TraceDetail {
   trace: TraceSummary;
   spans: Span[];
+  /** Scores of the trace and of its spans, trace scores first. */
+  scores: Score[];
+}
+
+export type ScoreSource = "code" | "human" | "llm";
+
+/** A score sent by the user's code: a value (number or boolean), a label, or both. */
+export interface Score {
+  scope: "trace" | "span" | "experiment" | "session";
+  span_id?: string;
+  name: string;
+  value?: number | boolean;
+  label?: string;
+  explanation?: string;
+  source: ScoreSource;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface Service {
@@ -145,8 +165,21 @@ export interface ListParams {
   /** Traces that called this tool; with toolFailed, where it failed. */
   tool?: string;
   toolFailed?: boolean;
+  score?: ScoreCondition;
+  /** Traces of an experiment; with item, of one item. */
+  experiment?: string;
+  item?: string;
   cursor?: string;
   limit?: number;
+}
+
+export type ScoreOp = "lt" | "lte" | "gt" | "gte" | "eq" | "label";
+
+/** Traces with a score of that name (on the trace or a span); op and arg narrow it. eq takes a number, true or false. */
+export interface ScoreCondition {
+  name: string;
+  op?: ScoreOp;
+  arg?: string;
 }
 
 export function listTraces(p: ListParams): Promise<TraceList> {
@@ -155,6 +188,12 @@ export function listTraces(p: ListParams): Promise<TraceList> {
   if (p.status) q.set("status", p.status);
   if (p.tool) q.set("tool", p.tool);
   if (p.tool && p.toolFailed) q.set("tool_failed", "1");
+  if (p.score) {
+    q.set("score", p.score.name);
+    if (p.score.op && p.score.arg !== undefined) q.set(p.score.op, p.score.arg);
+  }
+  if (p.experiment) q.set("experiment", p.experiment);
+  if (p.experiment && p.item) q.set("item", p.item);
   if (p.cursor) q.set("cursor", p.cursor);
   q.set("limit", String(p.limit ?? 50));
   return get(`/api/traces?${q}`);
@@ -215,6 +254,9 @@ export function listSessions(p: { service?: string; cursor?: string; limit?: num
 export const getSession = (id: string) => get<SessionDetail>(`/api/sessions/${encodeURIComponent(id)}`);
 
 export type StatsRange = "24h" | "7d" | "30d";
+
+/** The viewer's UTC offset in minutes, so day buckets start at local midnight. */
+const tzParam = () => String(-new Date().getTimezoneOffset());
 
 export interface StatsTotals {
   traces: number;
@@ -279,10 +321,61 @@ export interface Stats {
 }
 
 export function getStats(range: StatsRange, service?: string): Promise<Stats> {
-  const q = new URLSearchParams({ range, tz: String(-new Date().getTimezoneOffset()) });
+  const q = new URLSearchParams({ range, tz: tzParam() });
   if (service) q.set("service", service);
   return get(`/api/stats?${q}`);
 }
+
+export type ScoreDirection = "higher" | "lower" | "none";
+
+export interface ScoreSummary {
+  name: string;
+  direction: ScoreDirection;
+  count: number;
+  /** Scores with a value; avg is their average, the share of true for booleans. */
+  values: number;
+  is_bool: boolean;
+  avg: number | null;
+  labels: { label: string; count: number }[];
+  other_labels: number;
+  previous: { count: number; avg: number | null };
+}
+
+export interface ScoreBucket {
+  t: number;
+  count: number;
+  values: number;
+  avg: number | null;
+  labels: Record<string, number>;
+  other: number;
+}
+
+export interface ScoreDetail extends ScoreSummary {
+  range: StatsRange;
+  bucket_ns: number;
+  /** 10th percentile of number values: the lowest 10% are at most this. */
+  p10: number | null;
+  series: ScoreBucket[];
+}
+
+/** has_scores: some exist on stored traces (of the project), maybe outside the window. */
+export function listScores(
+  range: StatsRange,
+  service?: string,
+): Promise<{ range: StatsRange; bucket_ns: number; scores: ScoreSummary[]; has_scores: boolean }> {
+  const q = new URLSearchParams({ range, tz: tzParam() });
+  if (service) q.set("service", service);
+  return get(`/api/scores?${q}`);
+}
+
+export function getScore(name: string, range: StatsRange, service?: string): Promise<ScoreDetail> {
+  const q = new URLSearchParams({ range, tz: tzParam() });
+  if (service) q.set("service", service);
+  return get(`/api/scores/${encodeURIComponent(name)}?${q}`);
+}
+
+export const setScoreDirection = (name: string, direction: ScoreDirection) =>
+  request<{ direction: ScoreDirection }>("PUT", `/api/scores/${encodeURIComponent(name)}/direction`, { direction });
 
 export const listServices = () => get<{ services: Service[] }>("/api/services").then((r) => r.services);
 
@@ -327,3 +420,136 @@ export const deleteApiKey = (id: number) => request<void>("DELETE", `/api/keys/$
 
 /** Name to show for a user. */
 export const displayName = (u: User) => u.name || u.username;
+
+/** The item scores of an experiment, by name: the latest trace of each item counts. */
+export interface ItemScoreSummary {
+  name: string;
+  direction: ScoreDirection;
+  count: number;
+  values: number;
+  is_bool: boolean;
+  avg: number | null;
+  labels: { label: string; count: number }[];
+  other_labels: number;
+}
+
+/** Traces sharing symod.experiment.name. Cost, tokens and errors count retries too. */
+export interface ExperimentSummary {
+  name: string;
+  service: string;
+  first_ns: number;
+  last_ns: number;
+  end_ns: number;
+  traces: number;
+  items: number;
+  errors: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost: number;
+  unpriced: number;
+  p50_ns: number;
+  p95_ns: number;
+  /** The experiment's own scores. */
+  scores: Score[];
+  item_scores: ItemScoreSummary[];
+}
+
+export interface ExperimentItem {
+  item: string;
+  /** The item's latest trace. */
+  trace: TraceSummary;
+  /** Traces of the item; more than 1 when retried. */
+  runs: number;
+  input: string;
+  output: string;
+  scores: Score[];
+}
+
+/** The summary covers every item; items is the page asked. */
+export interface ExperimentDetail {
+  experiment: ExperimentSummary;
+  /** Items that match the search (all without one). */
+  matched: number;
+  items: ExperimentItem[];
+  unassigned: TraceSummary[];
+  unassigned_count: number;
+}
+
+export interface ScoreChange {
+  name: string;
+  direction: ScoreDirection;
+  better: number;
+  worse: number;
+  same: number;
+  /** For direction "none": items whose value changed. */
+  changed: number;
+}
+
+/** One item in both experiments, with how many of its scores got worse or better. */
+export interface ItemPair {
+  item: string;
+  a: ExperimentItem;
+  b: ExperimentItem;
+  worse: number;
+  better: number;
+}
+
+/** Totals and counts cover every item; items and the "only in" lists are the first ones asked. */
+export interface ExperimentComparison {
+  a: ExperimentSummary;
+  b: ExperimentSummary;
+  both: number;
+  /** Items in both that match the search (all without one). */
+  matched: number;
+  items: ItemPair[];
+  only_a_count: number;
+  only_b_count: number;
+  only_a: ExperimentItem[];
+  only_b: ExperimentItem[];
+  changes: ScoreChange[];
+}
+
+/** worse | better | item | cost | duration | score:<name> */
+export interface CompareParams {
+  sort?: string;
+  reverse?: boolean;
+  limit?: number;
+  onlyLimit?: number;
+  q?: string;
+}
+
+export function listExperiments(p: { service?: string; cursor?: string }): Promise<{ experiments: ExperimentSummary[]; next_cursor: string }> {
+  const q = new URLSearchParams();
+  if (p.service) q.set("service", p.service);
+  if (p.cursor) q.set("cursor", p.cursor);
+  return get(`/api/experiments?${q}`);
+}
+
+/** The name may hold slashes: the server reads the rest of the path. */
+/** item | duration | cost | status | score:<name> */
+export interface ItemParams {
+  sort?: string;
+  desc?: boolean;
+  limit?: number;
+  q?: string;
+}
+
+export function getExperiment(name: string, p: ItemParams = {}): Promise<ExperimentDetail> {
+  const q = new URLSearchParams();
+  if (p.sort && p.sort !== "item") q.set("sort", p.sort);
+  if (p.desc) q.set("desc", "1");
+  if (p.limit) q.set("limit", String(p.limit));
+  if (p.q) q.set("q", p.q);
+  const qs = q.toString();
+  return get(`/api/experiments/${name.split("/").map(encodeURIComponent).join("/")}${qs ? `?${qs}` : ""}`);
+}
+
+export function compareExperiments(a: string, b: string, p: CompareParams = {}): Promise<ExperimentComparison> {
+  const q = new URLSearchParams({ a, b });
+  if (p.sort) q.set("sort", p.sort);
+  if (p.reverse) q.set("reverse", "1");
+  if (p.limit) q.set("limit", String(p.limit));
+  if (p.onlyLimit) q.set("only_limit", String(p.onlyLimit));
+  if (p.q) q.set("q", p.q);
+  return get(`/api/experiments/compare?${q}`);
+}

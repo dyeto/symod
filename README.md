@@ -85,6 +85,57 @@ agent.invoke({"messages": [...]}, config={"metadata": {"session_id": conversatio
 
 With OpenInference in any framework, wrap the call in `with using_session(conversation_id):` (from `openinference.instrumentation`). With plain OpenTelemetry, set the `session.id` attribute on the root span.
 
+### Scores
+
+A score is a mark your code puts on a trace: a user's thumbs down, a check, a test result. Send it to `POST /v1/scores` (with the API key when auth is on):
+
+```python
+from opentelemetry import trace
+import requests
+
+# Inside the traced call. Keep the ID to score later, e.g. when the user answers.
+trace_id = format(trace.get_current_span().get_span_context().trace_id, "032x")
+
+requests.post(
+    "http://localhost:8338/v1/scores",
+    headers={"Authorization": "Bearer smd_..."},  # when auth is on
+    json={"trace_id": trace_id, "name": "user_feedback", "value": False, "source": "human"},
+)
+```
+
+- `value` is a number (`4`, `0.82`) or a boolean; `label` is a short text (`"pass"`, `"off_topic"`). Give one or both.
+- Optional: `span_id` to score one span, `explanation`, and `source` (`code`, the default, `human` or `llm`).
+- Send `{"scores": [...]}` for up to 1000 at once; one invalid score refuses the whole batch, with its `index` in the error.
+- Sending the same `name` again on the same trace (or span) replaces the score. A score may arrive before its trace.
+- A name holds numbers or booleans, set by its first value. `DELETE /v1/scores` with `trace_id`, `span_id` if any, and `name` removes one.
+- Send scores from your back end: the API key also accepts traces, so it must not be in a web page.
+
+Scores show on the trace, filter the trace list, and the Scores page shows each one over time: the average (or share of true) and the labels, with the change against the previous period. Set there whether higher or lower is better, to color the changes.
+
+### Experiments
+
+An experiment is one pass of a dataset through your agent: one trace per item, whose root span carries `symod.experiment.name` and `symod.experiment.item.id`. Symod groups them, and compares two experiments item by item.
+
+```python
+from opentelemetry import trace
+import requests
+
+tracer = trace.get_tracer("experiments")
+for item in dataset:
+    with tracer.start_as_current_span("item") as span:
+        span.set_attribute("symod.experiment.name", "prompt-v2-2026-12-18")
+        span.set_attribute("symod.experiment.item.id", item["id"])  # the same in every experiment
+        output = agent.invoke(item["input"])
+        trace_id = format(span.get_span_context().trace_id, "032x")
+    requests.post("http://localhost:8338/v1/scores",
+                  json={"trace_id": trace_id, "name": "correct", "value": output == item["expected"]})
+```
+
+- Scores on an item's trace are its item scores; a score for the whole experiment (an F1, a pass rate) is sent with `"experiment": "<name>"` instead of `trace_id`.
+- Run an item again under the same name and its latest trace counts; every run counts in cost and errors.
+- The [Python SDK](sdk/python) does all of this in one call: `symod.run_experiment(name, data, task, scorers=[...])` runs the items concurrently, traces each one, runs your scorers and sends the scores. It also sets up tracing (`symod.register()`) and sends scores (`symod.score()`).
+- The Experiments page lists them with their items, cost, errors, latency and scores. Tick two to compare: totals side by side, then each item `A → B`, green when better and red when worse by the score's direction (set on the Scores page).
+
 ## Configuration
 
 Environment variables only:

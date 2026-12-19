@@ -3,6 +3,8 @@ package ingest
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"strings"
+	"unicode/utf8"
 
 	coltrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
@@ -74,6 +76,9 @@ func convertSpan(s *tracepb.Span, service string) model.Span {
 
 	attrs := attrMap(s.GetAttributes())
 	applyOpenInference(&sp, attrs)
+	// Kept in the attributes too, so the span panel shows them.
+	sp.Experiment = experimentField(attrs["symod.experiment.name"])
+	sp.Item = experimentField(attrs["symod.experiment.item.id"])
 	if sp.Cost == nil && sp.TokensIn+sp.TokensOut > 0 {
 		if c, ok := pricing.Cost(sp.Model, pricing.Usage{Input: sp.TokensIn, Output: sp.TokensOut,
 			CacheRead: sp.CacheRead, CacheWrite: sp.CacheWrite}); ok {
@@ -85,6 +90,19 @@ func convertSpan(s *tracepb.Span, service string) model.Span {
 	}
 	truncate(&sp.Payload)
 	return sp
+}
+
+// MaxExperimentField is the longest experiment name or item ID kept, in characters.
+const MaxExperimentField = 200
+
+// experimentField reads an experiment name or item ID: a string or a number,
+// trimmed and cut to MaxExperimentField characters.
+func experimentField(v any) string {
+	s := strings.TrimSpace(str(v))
+	if utf8.RuneCountInString(s) > MaxExperimentField {
+		s = strings.TrimSpace(string([]rune(s)[:MaxExperimentField]))
+	}
+	return s
 }
 
 func truncate(p *model.Payload) {
