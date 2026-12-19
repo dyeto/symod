@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	_ "modernc.org/sqlite"
 
@@ -113,6 +114,12 @@ func migrate(db *sql.DB) error {
 // Store is the SQLite-backed span store.
 type Store struct {
 	db *sql.DB
+	// writeMu queues the frequent writes (spans, scores) in this process.
+	// SQLite lets one writer in at a time but does not serve waiters in
+	// order: under steady ingest, a score could keep missing the lock until
+	// busy_timeout. A Go mutex hands the lock to a waiter that waited over
+	// 1ms, so no write starves; busy_timeout still covers other writers.
+	writeMu sync.Mutex
 }
 
 // Open opens (and creates if needed) the database at path.
@@ -154,6 +161,8 @@ func (s *Store) Insert(ctx context.Context, spans []model.Span, nowNs int64) err
 	if len(spans) == 0 {
 		return nil
 	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
