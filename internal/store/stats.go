@@ -98,8 +98,8 @@ func window(service string, from, to int64) (string, []any) {
 	return strings.Join(where, " AND "), args
 }
 
-// tokenSpans selects the spans that carry usage.
-const tokenSpans = "(s.tokens_in + s.tokens_out > 0 OR s.cost IS NOT NULL)"
+// tokenSpans selects the spans that carry usage, a call traced twice once.
+const tokenSpans = "((s.tokens_in + s.tokens_out > 0 OR s.cost IS NOT NULL) AND NOT " + dupUsage + ")"
 
 // GetStats computes the dashboard for f.
 func (s *Store) GetStats(ctx context.Context, f StatsFilter) (*Stats, error) {
@@ -139,10 +139,10 @@ func (s *Store) totals(ctx context.Context, service string, from, to int64) (Sta
 		FROM traces t WHERE `+w, args...).Scan(&t.Traces, &t.Errors); err != nil {
 		return t, err
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(s.kind = 'llm'), 0),
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(s.kind = 'llm' AND NOT `+nestedLLM+`), 0),
 		COALESCE(SUM(s.tokens_in), 0), COALESCE(SUM(s.tokens_out), 0), COALESCE(SUM(s.cache_read), 0),
 		COALESCE(SUM(s.cost), 0), COALESCE(SUM(s.tokens_in + s.tokens_out > 0 AND s.cost IS NULL), 0)
-		FROM traces t JOIN spans s ON s.trace_id = t.trace_id WHERE `+w, args...).Scan(
+		FROM traces t JOIN spans s ON s.trace_id = t.trace_id WHERE `+w+` AND NOT `+dupUsage, args...).Scan(
 		&t.LLMCalls, &t.TokensIn, &t.TokensOut, &t.CacheRead, &t.Cost, &t.Unpriced); err != nil {
 		return t, err
 	}
@@ -364,10 +364,7 @@ func (s *Store) Reprice(ctx context.Context, price CostFunc) (int, error) {
 		traces[u.trace] = true
 	}
 	for id := range traces {
-		if _, err := tx.ExecContext(ctx, `UPDATE traces SET
-			cost = (SELECT COALESCE(SUM(cost), 0) FROM spans WHERE trace_id = ?1),
-			unpriced = (SELECT COUNT(*) FROM spans WHERE trace_id = ?1 AND tokens_in + tokens_out > 0 AND cost IS NULL)
-			WHERE trace_id = ?1`, id); err != nil {
+		if err := refreshTrace(ctx, tx, id, 0); err != nil { // keeps ingested_at
 			return 0, err
 		}
 	}

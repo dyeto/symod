@@ -24,6 +24,7 @@ symod.register(base_url="http://localhost:8338", api_key="smd_...", project="tra
 - `base_url` is the URL of the Symod server, the one of its UI. Spans go over OTLP/HTTP to `<base_url>/v1/traces`, with the API key when Symod has auth on. A trailing `/v1/traces`, `/v1/scores` or `/v1` (a Phoenix-style exporter URL) is dropped with a warning.
 - `project` is the trace's project in Symod (OpenTelemetry's `service.name`).
 - Turns on every OpenInference instrumentation installed (LangChain, OpenAI, Anthropic...): their calls are traced without more code. `auto_instrument=False` to skip it.
+- LangChain's instrumentation does not trace embedding calls: add the provider's (`symod[langchain,openai]`) to see them, with their tokens and cost. A chat call then shows twice, LangChain's span and the provider's inside it; Symod counts it once.
 - Arguments left out come from `SYMOD_BASE_URL`, `SYMOD_API_KEY`, `SYMOD_PROJECT`. The URL defaults to `http://localhost:8338`.
 - Spans are sent in batches in the background; `symod.flush()` sends what is left (a script that ends right away). `batch=False` sends each span as it ends.
 - Call it again (a notebook cell run twice) to change the URL, key or project: spans started afterwards follow.
