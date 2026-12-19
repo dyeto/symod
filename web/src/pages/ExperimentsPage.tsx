@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { CostText, StatusCell } from "@/components/bits";
 import { Card, Empty, nameCell, tableCls, td, th, ViewToggle } from "@/components/dash";
-import { Code } from "@/components/EmptyState";
+import { AuthNote, Code, DocsLink } from "@/components/EmptyState";
+import { sdkRegister, SDK_INSTALL } from "@/lib/sdk";
 import { TopBar } from "@/components/Layout";
 import { ScoreChips } from "@/components/ScoreChips";
 import { Button } from "@/components/ui/button";
@@ -205,26 +206,20 @@ function Errors({ n }: { n: number }) {
 function NoExperiments() {
   const origin = window.location.origin;
   const authOn = !!useAuth().data?.enabled;
-  const code = `from opentelemetry import trace
-import requests
+  const code = `${sdkRegister(origin, authOn)}
 
-tracer = trace.get_tracer("experiments")
-experiment = "prompt-v2-2026-12-18"
+# Keep item IDs the same from one experiment to the next.
+dataset = [{"id": "q1", "input": "...", "expected": "..."}, ...]
 
-for item in dataset:
-    # One trace per item: its root span carries the two attributes.
-    with tracer.start_as_current_span("item") as span:
-        span.set_attribute("symod.experiment.name", experiment)
-        span.set_attribute("symod.experiment.item.id", item["id"])
-        output = agent.invoke(item["input"])
-        trace_id = format(span.get_span_context().trace_id, "032x")
+def correct(output, expected):  # a scorer: its name is the score's
+    return output == expected
 
-    # Score the item's trace with your own check.
-    requests.post(
-        "${origin}/v1/scores",${authOn ? `
-        headers={"Authorization": "Bearer <your API key>"},` : ""}
-        json={"trace_id": trace_id, "name": "correct", "value": output == item["expected"]},
-    )`;
+symod.run_experiment(
+    "prompt-v2",
+    data=dataset,
+    task=lambda item: agent.invoke(item["input"]),
+    scorers=[correct],
+)`;
   return (
     <div className="flex flex-1 items-start justify-center overflow-auto p-8">
       <div className="w-full max-w-2xl pt-6">
@@ -235,28 +230,27 @@ for item in dataset:
           <div>
             <h1 className="text-lg font-semibold">No experiments yet</h1>
             <p className="text-[13px] text-muted">
-              An experiment is one pass of your dataset through your agent. Run it with your traces sent to Symod, and tag each item's trace.
+              An experiment is one pass of your dataset through your agent. The Python SDK runs the items, traces each one and sends your scores.
             </p>
           </div>
         </div>
         <div className="overflow-hidden rounded-lg border">
+          <Code text={SDK_INSTALL} prompt />
           <Code text={code} />
         </div>
+        <AuthNote />
         <ul className="mt-4 flex list-disc flex-col gap-1.5 pl-5 text-[13px] text-muted">
-          <li>Keep item IDs the same from one experiment to the next: the comparison matches items by ID.</li>
+          <li>The comparison matches items by ID: tick two experiments in the list to compare them.</li>
           <li>
-            A score for the whole experiment (an F1, a pass rate) goes to the same endpoint with{" "}
-            <code className="font-mono text-foreground">{`"experiment": experiment`}</code> instead of <code className="font-mono text-foreground">trace_id</code>.
-          </li>
-          <li>
-            The Python SDK does all of it in one call, scorers included:{" "}
-            <a className="text-accent hover:underline" href="https://github.com/dyeto/symod/tree/main/sdk/python" target="_blank" rel="noreferrer">
-              symod.run_experiment
-            </a>
-            .
+            A score for the whole experiment (an F1, a pass rate) comes from <code className="font-mono text-foreground">experiment_scorers</code>, which get every
+            item's result.
           </li>
           <li>Run an item again under the same experiment and the latest trace counts; every run counts in cost and errors.</li>
         </ul>
+        <p className="mt-3 text-[12px] text-muted">
+          <DocsLink anchor="experiments">Another language</DocsLink>: tag each item's root span with <code className="font-mono">symod.experiment.name</code>{" "}
+          and <code className="font-mono">symod.experiment.item.id</code>.
+        </p>
       </div>
     </div>
   );

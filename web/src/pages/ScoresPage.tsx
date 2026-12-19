@@ -4,7 +4,8 @@ import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { BarChart, Legend, type ChartPoint, type ChartSeries } from "@/components/BarChart";
 import { Card, nameCell, RANGES, RangePicker, rowTime, tableCls, td, th, ViewToggle } from "@/components/dash";
-import { Code } from "@/components/EmptyState";
+import { AuthNote, Code, DocsLink } from "@/components/EmptyState";
+import { SDK_INSTALL, sdkRegister } from "@/lib/sdk";
 import { TopBar } from "@/components/Layout";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -495,17 +496,14 @@ function NoneInWindow({ range, onRange, service }: { range: StatsRange; onRange:
 function NoScores() {
   const origin = window.location.origin;
   const authOn = !!useAuth().data?.enabled;
-  const code = `from opentelemetry import trace
-import requests
+  const code = `${sdkRegister(origin, authOn)}
 
-# Inside the traced call, keep the trace ID (or send the score right away).
-trace_id = format(trace.get_current_span().get_span_context().trace_id, "032x")
+# Inside the traced call: on the trace being recorded.
+symod.score("has_sources", "Source:" in answer)
 
-requests.post(
-    "${origin}/v1/scores",${authOn ? `
-    headers={"Authorization": "Bearer <your API key>"},` : ""}
-    json={"trace_id": trace_id, "name": "user_feedback", "value": False, "source": "human"},
-)`;
+# Later, e.g. when the user answers: keep the trace ID.
+trace_id = symod.current_trace_id()
+symod.score("user_feedback", False, source="human", trace_id=trace_id)`;
   return (
     <div className="flex items-start justify-center p-8">
       <div className="w-full max-w-2xl pt-6">
@@ -516,17 +514,21 @@ requests.post(
           <div>
             <h1 className="text-lg font-semibold">No scores in this window</h1>
             <p className="text-[13px] text-muted">
-              Your code sends scores to <code className="font-mono text-foreground">{origin}/v1/scores</code>: a user's thumbs down, a check, a test result.
+              A score is a mark your code puts on a trace: a user's thumbs down, a check, a test result.
             </p>
           </div>
         </div>
         <div className="overflow-hidden rounded-lg border">
+          <Code text={SDK_INSTALL} prompt />
           <Code text={code} />
         </div>
+        <AuthNote />
         <p className="mt-4 text-[13px] text-muted">
-          A score has a <code className="font-mono text-foreground">value</code> (a number or true/false), a{" "}
-          <code className="font-mono text-foreground">label</code>, or both, and an optional <code className="font-mono text-foreground">explanation</code>. Send
-          it on a span with <code className="font-mono text-foreground">span_id</code>. Sending the same name again on the same trace replaces it.
+          A score has a value (a number or true/false), a <code className="font-mono text-foreground">label</code>, or both, and an optional{" "}
+          <code className="font-mono text-foreground">explanation</code>. Sending the same name again on the same trace replaces it.
+        </p>
+        <p className="mt-2 text-[12px] text-muted">
+          <DocsLink anchor="scores">Another language</DocsLink>: <code className="font-mono">POST {origin}/v1/scores</code>.
         </p>
       </div>
     </div>

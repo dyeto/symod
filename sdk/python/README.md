@@ -12,7 +12,6 @@ Python 3.10 or later.
 pip install "symod[langchain]"   # or symod[openai], symod[anthropic], or plain symod
 ```
 
-Until it is on PyPI: `pip install "symod[langchain] @ git+https://github.com/dyeto/symod#subdirectory=sdk/python"`.
 
 ## Send traces
 

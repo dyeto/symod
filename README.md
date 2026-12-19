@@ -48,6 +48,21 @@ With `SYMOD_ENABLE_AUTH=true`, open the setup link from the log to create the ad
 
 ## Send traces from your app
 
+With the [Python SDK](sdk/python):
+
+```sh
+pip install "symod[langchain]"   # or symod[openai], symod[anthropic]
+```
+
+```python
+import symod
+
+symod.register(base_url="http://localhost:8338", project="my-agent")  # api_key="smd_..." when auth is on
+# ...then run your LangChain code as usual.
+```
+
+### Without the SDK
+
 symod reads [OpenInference](https://github.com/Arize-ai/openinference) attributes. Example with LangChain:
 
 ```sh
@@ -77,7 +92,7 @@ Spans without OpenInference attributes are kept and shown as generic spans. `ser
 
 ### Sessions
 
-Traces that carry the same `session.id` form a session: the Sessions page shows them in order, as a conversation, with each turn's question, tool calls, answer, tokens and cost. Pass your conversation ID on every turn. With LangChain or LangGraph (`create_agent` included):
+Traces that carry the same `session.id` form a session: the Sessions page shows them in order, as a conversation, with each turn's question, tool calls, answer, tokens and cost. Pass your conversation ID on every turn. With LangChain or LangGraph (`create_agent` included), with the SDK registered or OpenInference set up by hand (`thread_id` and `conversation_id` work too):
 
 ```python
 agent.invoke({"messages": [...]}, config={"metadata": {"session_id": conversation_id}})
@@ -87,7 +102,15 @@ With OpenInference in any framework, wrap the call in `with using_session(conver
 
 ### Scores
 
-A score is a mark your code puts on a trace: a user's thumbs down, a check, a test result. Send it to `POST /v1/scores` (with the API key when auth is on):
+A score is a mark your code puts on a trace: a user's thumbs down, a check, a test result. With the SDK:
+
+```python
+symod.score("has_sources", "Source:" in answer)  # inside the traced call
+trace_id = symod.current_trace_id()               # keep it to score later
+symod.score("user_feedback", False, source="human", trace_id=trace_id)
+```
+
+Without it, send it to `POST /v1/scores` (with the API key when auth is on):
 
 ```python
 from opentelemetry import trace
@@ -114,7 +137,16 @@ Scores show on the trace, filter the trace list, and the Scores page shows each 
 
 ### Experiments
 
-An experiment is one pass of a dataset through your agent: one trace per item, whose root span carries `symod.experiment.name` and `symod.experiment.item.id`. Symod groups them, and compares two experiments item by item.
+An experiment is one pass of a dataset through your agent: one trace per item, whose root span carries `symod.experiment.name` and `symod.experiment.item.id`. Symod groups them, and compares two experiments item by item. With the SDK, which runs the items concurrently, traces each one, runs your scorers and sends the scores:
+
+```python
+def correct(output, expected):
+    return output == expected
+
+symod.run_experiment("prompt-v2", data=dataset, task=lambda item: agent.invoke(item["input"]), scorers=[correct])
+```
+
+Without it:
 
 ```python
 from opentelemetry import trace
@@ -133,7 +165,6 @@ for item in dataset:
 
 - Scores on an item's trace are its item scores; a score for the whole experiment (an F1, a pass rate) is sent with `"experiment": "<name>"` instead of `trace_id`.
 - Run an item again under the same name and its latest trace counts; every run counts in cost and errors.
-- The [Python SDK](sdk/python) does all of this in one call: `symod.run_experiment(name, data, task, scorers=[...])` runs the items concurrently, traces each one, runs your scorers and sends the scores. It also sets up tracing (`symod.register()`) and sends scores (`symod.score()`).
 - The Experiments page lists them with their items, cost, errors, latency and scores. Tick two to compare: totals side by side, then each item `A → B`, green when better and red when worse by the score's direction (set on the Scores page).
 
 ## Configuration
@@ -192,13 +223,13 @@ WARN no account yet: open this link to create the admin account url=http://local
 
 Open it to create the admin account (with Docker: `docker logs <container>`). The token stops the first visitor of a public server from taking the account. For automated deploys, set `SYMOD_ADMIN_USER` and `SYMOD_ADMIN_PASSWORD` instead: the account is created at startup, and the variables are ignored once an account exists.
 
-**API keys.** Create one per app in **Settings → API keys**. A key is shown once, and only its hash is stored. It can only send traces: it does not open the UI or the API. Send it with your exporter:
+**API keys.** Create one per app in **Settings → API keys**. A key is shown once, and only its hash is stored. It can only send traces and scores (`/v1/*`): it does not open the UI or the API. With the SDK, pass it as `api_key=` or set `SYMOD_API_KEY`:
 
-```sh
-export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20smd_…"
+```python
+symod.register()  # reads SYMOD_BASE_URL, SYMOD_API_KEY and SYMOD_PROJECT
 ```
 
-or, in Python, `OTLPSpanExporter(endpoint, headers={"Authorization": "Bearer smd_…"})`. symod also accepts the `x-api-key` header. To set a key without the UI, use `SYMOD_INGEST_KEY` (at least 20 characters); it works alongside the keys created in Settings.
+Without the SDK, send it with your exporter: `export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20smd_…"`, or in Python `OTLPSpanExporter(endpoint, headers={"Authorization": "Bearer smd_…"})`. symod also accepts the `x-api-key` header. To set a key without the UI, use `SYMOD_INGEST_KEY` (at least 20 characters); it works alongside the keys created in Settings.
 
 **Accounts** are managed on the server, with Docker through `docker exec` (every account is an admin):
 

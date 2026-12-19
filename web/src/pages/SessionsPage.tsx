@@ -2,7 +2,10 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { AlertCircle, Loader2, MessagesSquare } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { CopyButton, CostText } from "@/components/bits";
+import { CostText } from "@/components/bits";
+import { AuthNote, Code, DocsLink } from "@/components/EmptyState";
+import { useAuth } from "@/lib/auth";
+import { SDK_INSTALL, sdkRegister } from "@/lib/sdk";
 import { TopBar } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -138,12 +141,16 @@ export function SessionsPage() {
 }
 
 function NoSessions({ filtered }: { filtered: boolean }) {
+  const origin = window.location.origin;
+  const authOn = !!useAuth().data?.enabled;
   if (filtered) return <div className="p-10 text-center text-[13px] text-muted">No sessions in this project.</div>;
-  const langchain = `agent.invoke(
+  const code = `${sdkRegister(origin, authOn)}
+
+# Pass the same conversation ID on every turn.
+agent.invoke(
     {"messages": [...]},
     config={"metadata": {"session_id": conversation_id}},
 )`;
-  const otel = `span.set_attribute("session.id", conversation_id)`;
   return (
     <div className="flex flex-1 items-start justify-center overflow-auto p-8">
       <div className="w-full max-w-2xl pt-10">
@@ -154,27 +161,21 @@ function NoSessions({ filtered }: { filtered: boolean }) {
           <div>
             <h1 className="text-lg font-semibold">No sessions yet</h1>
             <p className="text-[13px] text-muted">
-              A session groups the traces of one conversation. Traces join a session when they carry a{" "}
-              <code className="font-mono text-foreground">session.id</code> attribute: pass the same ID on every turn.
+              A session groups the traces of one conversation. With the Python SDK registered, LangChain and LangGraph put your conversation ID on every
+              trace.
             </p>
           </div>
         </div>
-        <Snippet title="LangChain / LangGraph (OpenInference)" code={langchain} />
-        <Snippet title="Any OpenTelemetry span" code={otel} />
+        <div className="overflow-hidden rounded-lg border">
+          <Code text={SDK_INSTALL} prompt />
+          <Code text={code} />
+        </div>
+        <AuthNote />
+        <p className="mt-4 text-[12px] text-muted">
+          <code className="font-mono">thread_id</code> and <code className="font-mono">conversation_id</code> work too.{" "}
+          <DocsLink anchor="sessions">Another framework, or plain OpenTelemetry</DocsLink>: set the <code className="font-mono">session.id</code> attribute.
+        </p>
       </div>
-    </div>
-  );
-}
-
-function Snippet({ title, code }: { title: string; code: string }) {
-  return (
-    <div className="mb-4 overflow-hidden rounded-lg border">
-      <div className="flex items-center border-b bg-surface px-3 py-1.5 text-[12px] font-medium">
-        {title}
-        <div className="flex-1" />
-        <CopyButton text={code} label="Copy code" />
-      </div>
-      <pre className="overflow-x-auto p-3 font-mono text-[12px] leading-5">{code}</pre>
     </div>
   );
 }
