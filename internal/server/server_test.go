@@ -442,17 +442,20 @@ func TestUserCommands(t *testing.T) {
 	c := e.client()
 	e.setupAdmin(c)
 
-	// add: rules checked, names unique case-insensitively, every account is an admin.
-	if err := auth.AddUser(ctx, e.store, "alice@example.com", "short"); err == nil {
+	// add: rules checked, names unique case-insensitively, a role required.
+	if err := auth.AddUser(ctx, e.store, "alice@example.com", "short", "member"); err == nil {
 		t.Fatal("short password accepted")
 	}
-	if err := auth.AddUser(ctx, e.store, "bad name", "a long enough password"); err == nil {
+	if err := auth.AddUser(ctx, e.store, "bad name", "a long enough password", "member"); err == nil {
 		t.Fatal("invalid username accepted")
 	}
-	if err := auth.AddUser(ctx, e.store, "alice@example.com", "a long enough password"); err != nil {
+	if err := auth.AddUser(ctx, e.store, "alice@example.com", "a long enough password", ""); err == nil {
+		t.Fatal("no role accepted")
+	}
+	if err := auth.AddUser(ctx, e.store, "alice@example.com", "a long enough password", "member"); err != nil {
 		t.Fatal(err)
 	}
-	if err := auth.AddUser(ctx, e.store, "ALICE@example.com", "another long password"); err == nil {
+	if err := auth.AddUser(ctx, e.store, "ALICE@example.com", "another long password", "member"); err == nil {
 		t.Fatal("duplicate username accepted")
 	}
 	alice := e.client()
@@ -496,8 +499,8 @@ func TestUserCommands(t *testing.T) {
 	if err := auth.DeleteUser(ctx, e.store, "nobody"); err == nil {
 		t.Fatal("unknown user deleted")
 	}
-	if err := auth.DeleteUser(ctx, e.store, "admin"); !errors.Is(err, store.ErrLastUser) {
-		t.Fatalf("last account: %v", err)
+	if err := auth.DeleteUser(ctx, e.store, "admin"); !errors.Is(err, store.ErrLastAdmin) {
+		t.Fatalf("last admin: %v", err)
 	}
 }
 

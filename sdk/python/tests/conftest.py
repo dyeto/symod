@@ -94,7 +94,7 @@ def auth_server(symod_bin: str, tmp_path_factory: pytest.TempPathFactory):
     """A Symod with auth on, an account logged in, and an API key in .api_key."""
     db = tmp_path_factory.mktemp("authdb") / "symod.db"
     password = "a-long-test-password-1"
-    subprocess.run([symod_bin, "user", "add", "tester"], input=password + "\n", text=True, env={**os.environ, "SYMOD_DB": str(db)}, check=True, capture_output=True)
+    subprocess.run([symod_bin, "user", "add", "tester", "--role", "admin"], input=password + "\n", text=True, env={**os.environ, "SYMOD_DB": str(db)}, check=True, capture_output=True)
     s = Server(symod_bin, db, auth=True)
     s.request("POST", "/api/auth/login", {"username": "tester", "password": password})
     s.api_key = s.request("POST", "/api/keys", {"name": "sdk tests"})["key"]

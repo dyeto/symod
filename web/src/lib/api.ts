@@ -387,9 +387,13 @@ export interface User {
   username: string;
   /** Display name; empty means show the username. */
   name: string;
-  role: "admin" | "viewer";
+  role: Role;
   created_at: number;
+  disabled?: boolean;
 }
+
+/** viewer reads; member also manages its API keys and settings; admin also every key and account. */
+export type Role = "admin" | "member" | "viewer";
 
 export interface AuthStatus {
   enabled: boolean;
@@ -410,6 +414,9 @@ export interface ApiKey {
   id: number;
   name: string;
   prefix: string;
+  /** The account that created the key; null once it is deleted. */
+  created_by: number | null;
+  created_by_name: string;
   created_at: number;
   last_used_at: number | null;
   revoked_at: number | null;
@@ -420,6 +427,14 @@ export const createApiKey = (name: string) => request<{ key: string; api_key: Ap
 export const revokeApiKey = (id: number) => request<void>("POST", `/api/keys/${id}/revoke`, {});
 /** Only a revoked key can be deleted. */
 export const deleteApiKey = (id: number) => request<void>("DELETE", `/api/keys/${id}`, {});
+
+export const listUsers = () => get<{ users: User[] }>("/api/users").then((r) => r.users);
+/** Creates an account with a generated password, returned once. */
+export const createUser = (p: { username: string; name: string; role: Role }) => request<{ user: User; password: string }>("POST", "/api/users", p);
+export const updateUser = (id: number, p: { name?: string; role?: Role; disabled?: boolean }) => request<User>("PATCH", `/api/users/${id}`, p);
+/** A generated password, returned once; the account is logged out everywhere. */
+export const resetUserPassword = (id: number) => request<{ password: string }>("POST", `/api/users/${id}/password`, {});
+export const deleteUser = (id: number) => request<void>("DELETE", `/api/users/${id}`, {});
 
 /** Name to show for a user. */
 export const displayName = (u: User) => u.name || u.username;

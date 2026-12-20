@@ -10,7 +10,7 @@ import { TopBar } from "@/components/Layout";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ApiError, getScore, listScores, setScoreDirection, type ScoreDetail, type ScoreDirection, type ScoreSummary, type StatsRange } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
+import { useAuth, useRole } from "@/lib/auth";
 import { useLiveInterval } from "@/lib/prefs";
 import { conditionParams, formatAvg, formatNumber } from "@/lib/scores";
 import { cn } from "@/lib/utils";
@@ -188,7 +188,9 @@ export function DirectionSelect({ name, value, disabled }: { name: string; value
       qc.invalidateQueries({ queryKey: ["experiment"] });
     },
   });
+  const viewer = useRole() === "viewer";
   if (disabled) return <span className="text-muted">—</span>;
+  if (viewer) return <span className="text-muted">{DIRECTIONS.find((d) => d.value === value)?.label ?? value}</span>;
   return (
     <Select
       ariaLabel={`Which way is better for ${name}`}

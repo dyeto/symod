@@ -41,11 +41,17 @@ CREATE TABLE IF NOT EXISTS api_keys (
 );
 `
 
-// Roles. Only RoleAdmin is used for now.
+// Roles: a viewer reads everything and changes nothing but its own profile;
+// a member also creates API keys (and revokes its own) and changes settings
+// such as a score's direction; an admin also manages every key and account.
 const (
 	RoleAdmin  = "admin"
+	RoleMember = "member"
 	RoleViewer = "viewer"
 )
+
+// ValidRole reports whether r is a role.
+func ValidRole(r string) bool { return r == RoleAdmin || r == RoleMember || r == RoleViewer }
 
 // User is an account. PasswordHash never leaves the server.
 type User struct {
@@ -92,6 +98,11 @@ func scanUser(sc interface{ Scan(...any) error }) (*User, error) {
 	return &u, nil
 }
 
+// UserByID finds an account. It returns sql.ErrNoRows if there is none.
+func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
+}
+
 // UserByUsername finds an account, case-insensitively. It returns
 // sql.ErrNoRows if there is none.
 func (s *Store) UserByUsername(ctx context.Context, username string) (*User, error) {
@@ -116,33 +127,122 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	return users, rows.Err()
 }
 
-// ErrLastUser: deleting the only account would lock everyone out.
-var ErrLastUser = errors.New("this is the only account: create another one before deleting it")
+// ErrLastAdmin: the change would leave no active admin to manage accounts.
+var ErrLastAdmin = errors.New("this is the only active admin: make another account admin first")
+
+// keepsAnAdmin returns ErrLastAdmin if u is the only active admin. The
+// caller is about to delete u, disable it or change its role.
+func keepsAnAdmin(ctx context.Context, tx interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, u *User) error {
+	if u.Role != RoleAdmin || u.Disabled {
+		return nil
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin' AND disabled = 0 AND id != ?`,
+		u.ID).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrLastAdmin
+	}
+	return nil
+}
+
+// beginImmediate starts a transaction that takes the write lock first, so
+// the admin check and the change it guards cannot race another change.
+func (s *Store) beginImmediate(ctx context.Context) (*sql.Conn, func(error) error, error) {
+	c, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		c.Close()
+		return nil, nil, err
+	}
+	end := func(err error) error {
+		defer c.Close()
+		if err != nil {
+			c.ExecContext(context.Background(), "ROLLBACK")
+			return err
+		}
+		_, err = c.ExecContext(ctx, "COMMIT")
+		return err
+	}
+	return c, end, nil
+}
 
 // DeleteUser removes an account and its login sessions. API keys it created
 // keep working. It returns sql.ErrNoRows if there is no such account and
-// ErrLastUser for the only one.
-func (s *Store) DeleteUser(ctx context.Context, username string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+// ErrLastAdmin for the only active admin.
+func (s *Store) DeleteUser(ctx context.Context, id int64) error {
+	c, end, err := s.beginImmediate(ctx)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	var id int64
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ?`, username).Scan(&id); err != nil {
+	return end(func() error {
+		u, err := scanUser(c.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
+		if err != nil {
+			return err
+		}
+		if err := keepsAnAdmin(ctx, c, u); err != nil {
+			return err
+		}
+		_, err = c.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
 		return err
+	}())
+}
+
+// UserUpdate holds the account fields to change; nil leaves one as is.
+type UserUpdate struct {
+	Name     *string
+	Role     *string
+	Disabled *bool
+}
+
+// UpdateUser changes an account and returns it. Disabling it logs it out
+// everywhere. It returns sql.ErrNoRows if there is no such account and
+// ErrLastAdmin if the change would leave no active admin.
+func (s *Store) UpdateUser(ctx context.Context, id int64, up UserUpdate) (*User, error) {
+	c, end, err := s.beginImmediate(ctx)
+	if err != nil {
+		return nil, err
 	}
-	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
+	var u *User
+	err = end(func() error {
+		var err error
+		if u, err = scanUser(c.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id)); err != nil {
+			return err
+		}
+		demoted := up.Role != nil && *up.Role != RoleAdmin
+		disabled := up.Disabled != nil && *up.Disabled
+		if demoted || disabled {
+			if err := keepsAnAdmin(ctx, c, u); err != nil {
+				return err
+			}
+		}
+		if up.Name != nil {
+			u.Name = *up.Name
+		}
+		if up.Role != nil {
+			u.Role = *up.Role
+		}
+		if up.Disabled != nil {
+			u.Disabled = *up.Disabled
+		}
+		if _, err := c.ExecContext(ctx, `UPDATE users SET name = ?, role = ?, disabled = ? WHERE id = ?`,
+			u.Name, u.Role, u.Disabled, id); err != nil {
+			return err
+		}
+		if u.Disabled {
+			_, err = c.ExecContext(ctx, `DELETE FROM login_sessions WHERE user_id = ?`, id)
+		}
 		return err
+	}())
+	if err != nil {
+		return nil, err
 	}
-	if n <= 1 {
-		return ErrLastUser
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return u, nil
 }
 
 // SetUserName changes an account's display name.
@@ -195,12 +295,16 @@ func (s *Store) DeleteLoginSession(ctx context.Context, tokenHash string) error 
 
 // APIKey is an ingest key as listed: the key itself is never stored.
 type APIKey struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	Prefix     string `json:"prefix"`
-	CreatedAt  int64  `json:"created_at"`
-	LastUsedAt *int64 `json:"last_used_at"`
-	RevokedAt  *int64 `json:"revoked_at"`
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Prefix string `json:"prefix"`
+	// CreatedBy is the account that created the key; nil once it is deleted
+	// (the key keeps working). CreatedByName is its name, or its username.
+	CreatedBy     *int64 `json:"created_by"`
+	CreatedByName string `json:"created_by_name"`
+	CreatedAt     int64  `json:"created_at"`
+	LastUsedAt    *int64 `json:"last_used_at"`
+	RevokedAt     *int64 `json:"revoked_at"`
 }
 
 // CreateAPIKey stores a key by its hash and returns its ID.
@@ -215,8 +319,9 @@ func (s *Store) CreateAPIKey(ctx context.Context, name, prefix, keyHash string, 
 
 // ListAPIKeys returns all keys, revoked included, newest first.
 func (s *Store) ListAPIKeys(ctx context.Context) ([]APIKey, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, prefix, created_at, last_used_at, revoked_at
-		FROM api_keys ORDER BY created_at DESC, id DESC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT k.id, k.name, k.prefix, k.created_by,
+		COALESCE(NULLIF(u.name, ''), u.username, ''), k.created_at, k.last_used_at, k.revoked_at
+		FROM api_keys k LEFT JOIN users u ON u.id = k.created_by ORDER BY k.created_at DESC, k.id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -224,12 +329,20 @@ func (s *Store) ListAPIKeys(ctx context.Context) ([]APIKey, error) {
 	out := []APIKey{}
 	for rows.Next() {
 		var k APIKey
-		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &k.CreatedBy, &k.CreatedByName, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, k)
 	}
 	return out, rows.Err()
+}
+
+// APIKeyCreator returns the account that created a key (nil if it was
+// deleted), or sql.ErrNoRows if there is no such key.
+func (s *Store) APIKeyCreator(ctx context.Context, id int64) (*int64, error) {
+	var by *int64
+	err := s.db.QueryRowContext(ctx, `SELECT created_by FROM api_keys WHERE id = ?`, id).Scan(&by)
+	return by, err
 }
 
 // RevokeAPIKey revokes a key. It returns sql.ErrNoRows if the key does not

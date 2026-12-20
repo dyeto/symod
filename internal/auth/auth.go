@@ -3,6 +3,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -68,7 +69,7 @@ func (s *Service) Start(ctx context.Context, baseURL string) error {
 		if err := validUsername(s.cfg.AdminUser); err != nil {
 			return errors.New("SYMOD_ADMIN_USER: " + err.Error())
 		}
-		if _, err := s.createUser(ctx, s.cfg.AdminUser, "", s.cfg.AdminPassword); err != nil {
+		if _, err := s.createUser(ctx, s.cfg.AdminUser, "", s.cfg.AdminPassword, store.RoleAdmin); err != nil {
 			return err
 		}
 		s.log.Info("created the admin account from SYMOD_ADMIN_USER", "username", s.cfg.AdminUser)
@@ -87,6 +88,14 @@ func (s *Service) SetupToken() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.setupToken
+}
+
+// ownAPI are the state-changing /api routes a viewer may call: they only
+// touch its own account.
+var ownAPI = map[string]bool{
+	"/api/auth/logout":   true,
+	"/api/auth/me":       true,
+	"/api/auth/password": true,
 }
 
 // publicAPI are the /api routes that work without a login session.
@@ -112,7 +121,8 @@ func UserFrom(ctx context.Context) *store.User {
 
 // Wrap adds security headers to every response and, with auth on, requires
 // an API key on /v1/ and a login session on /api (except publicAPI), and
-// rejects cross-site state-changing API requests. Static UI files stay public.
+// rejects cross-site state-changing API requests and those of viewers
+// (except ownAPI). Static UI files stay public.
 func (s *Service) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -139,6 +149,10 @@ func (s *Service) Wrap(next http.Handler) http.Handler {
 				u, tokenHash := s.sessionUser(r)
 				if u == nil {
 					writeError(w, http.StatusUnauthorized, "login required")
+					return
+				}
+				if u.Role == store.RoleViewer && !safeMethod(r.Method) && !ownAPI[p] {
+					writeError(w, http.StatusForbidden, "your account is read-only (viewer)")
 					return
 				}
 				ctx := context.WithValue(r.Context(), userKey, u)
@@ -245,10 +259,15 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/auth/me", s.enabledOnly(s.me))
 	mux.HandleFunc("PATCH /api/auth/me", s.enabledOnly(s.updateMe))
 	mux.HandleFunc("POST /api/auth/password", s.enabledOnly(s.changePassword))
-	mux.HandleFunc("GET /api/keys", s.adminOnly(s.listKeys))
-	mux.HandleFunc("POST /api/keys", s.adminOnly(s.createKey))
-	mux.HandleFunc("POST /api/keys/{id}/revoke", s.adminOnly(s.revokeKey))
-	mux.HandleFunc("DELETE /api/keys/{id}", s.adminOnly(s.deleteKey))
+	mux.HandleFunc("GET /api/keys", s.memberOnly(s.listKeys))
+	mux.HandleFunc("POST /api/keys", s.memberOnly(s.createKey))
+	mux.HandleFunc("POST /api/keys/{id}/revoke", s.memberOnly(s.revokeKey))
+	mux.HandleFunc("DELETE /api/keys/{id}", s.memberOnly(s.deleteKey))
+	mux.HandleFunc("GET /api/users", s.adminOnly(s.listUsers))
+	mux.HandleFunc("POST /api/users", s.adminOnly(s.addUser))
+	mux.HandleFunc("PATCH /api/users/{id}", s.adminOnly(s.updateUser))
+	mux.HandleFunc("POST /api/users/{id}/password", s.adminOnly(s.resetPassword))
+	mux.HandleFunc("DELETE /api/users/{id}", s.adminOnly(s.deleteUser))
 }
 
 func (s *Service) enabledOnly(h http.HandlerFunc) http.HandlerFunc {
@@ -269,6 +288,40 @@ func (s *Service) adminOnly(h http.HandlerFunc) http.HandlerFunc {
 		}
 		h(w, r)
 	})
+}
+
+func (s *Service) memberOnly(h http.HandlerFunc) http.HandlerFunc {
+	return s.enabledOnly(func(w http.ResponseWriter, r *http.Request) {
+		if u := UserFrom(r.Context()); u == nil || u.Role != store.RoleAdmin && u.Role != store.RoleMember {
+			writeError(w, http.StatusForbidden, "members and admins only")
+			return
+		}
+		h(w, r)
+	})
+}
+
+// ownsKey checks that the user may revoke or delete key id: an admin any
+// key, a member the keys it created. It writes the error and returns false
+// otherwise.
+func (s *Service) ownsKey(w http.ResponseWriter, r *http.Request, id int64) bool {
+	u := UserFrom(r.Context())
+	if u.Role == store.RoleAdmin {
+		return true
+	}
+	by, err := s.store.APIKeyCreator(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "API key not found")
+		return false
+	}
+	if err != nil {
+		s.fail(w, err)
+		return false
+	}
+	if by == nil || *by != u.ID {
+		writeError(w, http.StatusForbidden, "only an admin can revoke or delete a key created by someone else")
+		return false
+	}
+	return true
 }
 
 // status tells the UI what to show: the app, the login page or the setup page.
@@ -324,7 +377,7 @@ func (s *Service) setup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	u, err := s.createUser(r.Context(), in.Username, in.Name, in.Password)
+	u, err := s.createUser(r.Context(), in.Username, in.Name, in.Password, store.RoleAdmin)
 	if errors.Is(err, store.ErrUserExists) {
 		writeError(w, http.StatusConflict, "setup is already done: log in instead")
 		return
@@ -344,12 +397,12 @@ func (s *Service) setup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, u)
 }
 
-func (s *Service) createUser(ctx context.Context, username, name, password string) (*store.User, error) {
+func (s *Service) createUser(ctx context.Context, username, name, password, role string) (*store.User, error) {
 	hash, err := HashPassword(password)
 	if err != nil {
 		return nil, err
 	}
-	u := store.User{Username: username, Name: name, Role: store.RoleAdmin, CreatedAt: s.now().UnixNano(), PasswordHash: hash}
+	u := store.User{Username: username, Name: name, Role: role, CreatedAt: s.now().UnixNano(), PasswordHash: hash}
 	if u.ID, err = s.store.CreateUser(ctx, u); err != nil {
 		return nil, err
 	}
@@ -504,9 +557,11 @@ func (s *Service) createKey(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	u := UserFrom(r.Context())
+	by := cmp.Or(u.Name, u.Username)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"key":     key,
-		"api_key": store.APIKey{ID: id, Name: in.Name, Prefix: prefix, CreatedAt: now},
+		"api_key": store.APIKey{ID: id, Name: in.Name, Prefix: prefix, CreatedBy: &u.ID, CreatedByName: by, CreatedAt: now},
 	})
 }
 
@@ -514,6 +569,9 @@ func (s *Service) revokeKey(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "API key not found")
+		return
+	}
+	if !s.ownsKey(w, r, id) {
 		return
 	}
 	err = s.store.RevokeAPIKey(r.Context(), id, s.now().UnixNano())
@@ -536,6 +594,9 @@ func (s *Service) deleteKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "API key not found")
 		return
 	}
+	if !s.ownsKey(w, r, id) {
+		return
+	}
 	err = s.store.DeleteAPIKey(r.Context(), id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -552,8 +613,11 @@ func (s *Service) deleteKey(w http.ResponseWriter, r *http.Request) {
 // The functions below back the "symod user" commands. They work on the
 // database directly, so the server does not need to run.
 
-// AddUser creates an account. Every account is an admin for now.
-func AddUser(ctx context.Context, st *store.Store, username, password string) error {
+// AddUser creates an account with a role (admin, member or viewer).
+func AddUser(ctx context.Context, st *store.Store, username, password, role string) error {
+	if !store.ValidRole(role) {
+		return errBadRole
+	}
 	if err := validUsername(username); err != nil {
 		return err
 	}
@@ -564,7 +628,7 @@ func AddUser(ctx context.Context, st *store.Store, username, password string) er
 	if err != nil {
 		return err
 	}
-	_, err = st.CreateUser(ctx, store.User{Username: username, PasswordHash: hash, Role: store.RoleAdmin, CreatedAt: time.Now().UnixNano()})
+	_, err = st.CreateUser(ctx, store.User{Username: username, PasswordHash: hash, Role: role, CreatedAt: time.Now().UnixNano()})
 	if errors.Is(err, store.ErrUserExists) {
 		return errors.New("an account named " + strconv.Quote(username) + " already exists")
 	}
@@ -590,14 +654,19 @@ func SetUserPassword(ctx context.Context, st *store.Store, username, password st
 	return st.SetPassword(ctx, u.ID, hash, "")
 }
 
-// DeleteUser removes an account, except the last one.
+// DeleteUser removes an account, except the only active admin.
 func DeleteUser(ctx context.Context, st *store.Store, username string) error {
-	err := st.DeleteUser(ctx, username)
+	u, err := st.UserByUsername(ctx, username)
 	if errors.Is(err, sql.ErrNoRows) {
 		return noAccount(username)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return st.DeleteUser(ctx, u.ID)
 }
+
+var errBadRole = errors.New("the role must be admin, member or viewer")
 
 func noAccount(username string) error {
 	return errors.New("no account named " + strconv.Quote(username))
@@ -675,4 +744,165 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
+}
+
+// The handlers below manage accounts, for admins.
+
+func (s *Service) listUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := s.store.ListUsers(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if users == nil {
+		users = []store.User{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": users})
+}
+
+// addUser creates an account with a generated password, returned once.
+func (s *Service) addUser(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Username, Name, Role string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Username, in.Name = strings.TrimSpace(in.Username), strings.TrimSpace(in.Name)
+	if !store.ValidRole(in.Role) {
+		writeError(w, http.StatusBadRequest, errBadRole.Error())
+		return
+	}
+	if err := validUsername(in.Username); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validName(in.Name); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	pw := GeneratePassword()
+	u, err := s.createUser(r.Context(), in.Username, in.Name, pw, in.Role)
+	if errors.Is(err, store.ErrUserExists) {
+		writeError(w, http.StatusConflict, "an account named "+strconv.Quote(in.Username)+" already exists")
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("account created", "username", u.Username, "role", u.Role, "by", UserFrom(r.Context()).Username)
+	writeJSON(w, http.StatusOK, map[string]any{"user": u, "password": pw})
+}
+
+// target reads the account of an /api/users/{id} route. An admin cannot
+// disable, demote, delete or reset itself there: it would lock itself out
+// (its own password and name are changed in Profile).
+func (s *Service) target(w http.ResponseWriter, r *http.Request) (*store.User, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var u *store.User
+	if err == nil {
+		u, err = s.store.UserByID(r.Context(), id)
+	}
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) || u == nil {
+			writeError(w, http.StatusNotFound, "account not found")
+		} else {
+			s.fail(w, err)
+		}
+		return nil, false
+	}
+	return u, true
+}
+
+func (s *Service) isSelf(r *http.Request, u *store.User) bool {
+	return UserFrom(r.Context()).ID == u.ID
+}
+
+func (s *Service) updateUser(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name     *string `json:"name"`
+		Role     *string `json:"role"`
+		Disabled *bool   `json:"disabled"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	u, ok := s.target(w, r)
+	if !ok {
+		return
+	}
+	if s.isSelf(r, u) && (in.Role != nil && *in.Role != u.Role || in.Disabled != nil && *in.Disabled) {
+		writeError(w, http.StatusBadRequest, "you cannot change your own role or disable yourself: ask another admin")
+		return
+	}
+	if in.Role != nil && !store.ValidRole(*in.Role) {
+		writeError(w, http.StatusBadRequest, errBadRole.Error())
+		return
+	}
+	if in.Name != nil {
+		n := strings.TrimSpace(*in.Name)
+		if err := validName(n); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		in.Name = &n
+	}
+	u, err := s.store.UpdateUser(r.Context(), u.ID, store.UserUpdate{Name: in.Name, Role: in.Role, Disabled: in.Disabled})
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		writeError(w, http.StatusNotFound, "account not found")
+	case errors.Is(err, store.ErrLastAdmin):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		s.fail(w, err)
+	default:
+		writeJSON(w, http.StatusOK, u)
+	}
+}
+
+// resetPassword gives an account a generated password, returned once, and
+// logs it out everywhere.
+func (s *Service) resetPassword(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.target(w, r)
+	if !ok {
+		return
+	}
+	if s.isSelf(r, u) {
+		writeError(w, http.StatusBadRequest, "change your own password in Profile")
+		return
+	}
+	pw := GeneratePassword()
+	hash, err := HashPassword(pw)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if err := s.store.SetPassword(r.Context(), u.ID, hash, ""); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("password reset", "username", u.Username, "by", UserFrom(r.Context()).Username)
+	writeJSON(w, http.StatusOK, map[string]any{"password": pw})
+}
+
+func (s *Service) deleteUser(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.target(w, r)
+	if !ok {
+		return
+	}
+	if s.isSelf(r, u) {
+		writeError(w, http.StatusBadRequest, "you cannot delete your own account: ask another admin")
+		return
+	}
+	err := s.store.DeleteUser(r.Context(), u.ID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		writeError(w, http.StatusNotFound, "account not found")
+	case errors.Is(err, store.ErrLastAdmin):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		s.fail(w, err)
+	default:
+		s.log.Info("account deleted", "username", u.Username, "by", UserFrom(r.Context()).Username)
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
