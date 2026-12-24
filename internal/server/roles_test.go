@@ -49,12 +49,14 @@ func TestRoles(t *testing.T) {
 	e.want(viewer, req{"GET", "/api/keys", nil, nil}, 403)
 	e.want(viewer, req{"POST", "/api/keys", map[string]string{"name": "k"}, nil}, 403)
 	e.want(viewer, req{"PUT", "/api/scores/q/direction", map[string]string{"direction": "lower"}, nil}, 403)
+	e.want(viewer, req{"DELETE", "/api/experiments/nope", map[string]string{}, nil}, 403)
 	e.want(viewer, req{"GET", "/api/users", nil, nil}, 403)
 	e.want(viewer, req{"PATCH", "/api/auth/me", map[string]string{"name": "Vera"}, nil}, 200)
 	e.want(viewer, req{"POST", "/api/auth/password", map[string]string{"current_password": "wrong", "new_password": "a long new password"}, nil}, 400)
 
 	// Member: keys (revokes its own only) and settings, not accounts.
 	e.want(member, req{"PUT", "/api/scores/q/direction", map[string]string{"direction": "lower"}, nil}, 200)
+	e.want(member, req{"DELETE", "/api/experiments/nope", map[string]string{}, nil}, 404) // allowed, but no such run
 	e.want(member, req{"GET", "/api/users", nil, nil}, 403)
 	mine := e.want(member, req{"POST", "/api/keys", map[string]string{"name": "max's app"}, nil}, 200)["api_key"].(map[string]any)
 	theirs := e.want(admin, req{"POST", "/api/keys", map[string]string{"name": "admin's app"}, nil}, 200)["api_key"].(map[string]any)

@@ -2,15 +2,15 @@
 import type { ItemScoreSummary, Score, ScoreDirection } from "./api";
 import { formatNumber } from "./scores";
 
-/** An experiment's page. Names may hold slashes: each part is encoded. */
-export function experimentPath(name: string, service?: string | null): string {
+/** An experiment run's page, by its ID. An ID taken from a name may hold slashes: each part is encoded. */
+export function experimentPath(id: string, service?: string | null): string {
   const q = service ? `?service=${encodeURIComponent(service)}` : "";
-  return `/experiments/${name.split("/").map(encodeURIComponent).join("/")}${q}`;
+  return `/experiments/${id.split("/").map(encodeURIComponent).join("/")}${q}`;
 }
 
-/** The traces of an experiment, or of one item. */
-export function experimentTraces(name: string, item?: string): string {
-  const q = new URLSearchParams({ experiment: name });
+/** The traces of an experiment run, or of one of its items. */
+export function experimentTraces(id: string, item?: string): string {
+  const q = new URLSearchParams({ experiment_id: id });
   if (item) q.set("item", item);
   return `/traces?${q}`;
 }

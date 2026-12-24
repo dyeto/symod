@@ -1,6 +1,6 @@
 [project]
 name = "symod"
-version = "0.1.1"
+version = "0.2.0"
 description = "Send traces, scores and experiments to Symod, a self-hosted monitor for LLM and tool calls"
 readme = "README.md"
 license = "Apache-2.0"

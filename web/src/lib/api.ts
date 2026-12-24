@@ -32,8 +32,9 @@ export interface TraceSummary {
   /** USD; spans without a known price are left out and counted in unpriced. */
   cost: number;
   unpriced: number;
-  /** From symod.experiment.name and symod.experiment.item.id on the root span. */
-  experiment?: string;
+  /** From symod.experiment.id and symod.experiment.item.id on the root span; the name is the run's. */
+  experiment_id?: string;
+  experiment_name?: string;
   item?: string;
 }
 
@@ -166,8 +167,8 @@ export interface ListParams {
   tool?: string;
   toolFailed?: boolean;
   score?: ScoreCondition;
-  /** Traces of an experiment; with item, of one item. */
-  experiment?: string;
+  /** Traces of an experiment run; with item, of one item. */
+  experimentId?: string;
   item?: string;
   /** Name, session or model containing it, or trace ID starting with it. */
   q?: string;
@@ -194,8 +195,8 @@ export function listTraces(p: ListParams): Promise<TraceList> {
     q.set("score", p.score.name);
     if (p.score.op && p.score.arg !== undefined) q.set(p.score.op, p.score.arg);
   }
-  if (p.experiment) q.set("experiment", p.experiment);
-  if (p.experiment && p.item) q.set("item", p.item);
+  if (p.experimentId) q.set("experiment_id", p.experimentId);
+  if (p.experimentId && p.item) q.set("item", p.item);
   if (p.q) q.set("q", p.q);
   if (p.cursor) q.set("cursor", p.cursor);
   q.set("limit", String(p.limit ?? 50));
@@ -451,10 +452,17 @@ export interface ItemScoreSummary {
   other_labels: number;
 }
 
-/** Traces sharing symod.experiment.name. Cost, tokens and errors count retries too. */
+/** One experiment run and its traces. Cost, tokens and errors count retries too. */
 export interface ExperimentSummary {
+  id: string;
   name: string;
   service: string;
+  /** The JSON object sent by the user's code, if any. */
+  metadata?: Record<string, unknown>;
+  created_ns: number;
+  /** When the run was marked ended; null otherwise. */
+  ended_ns: number | null;
+  /** 0 without traces. */
   first_ns: number;
   last_ns: number;
   end_ns: number;
@@ -486,6 +494,8 @@ export interface ExperimentItem {
 /** The summary covers every item; items is the page asked. */
 export interface ExperimentDetail {
   experiment: ExperimentSummary;
+  /** Other runs with the same name, most recent first. */
+  other_runs: { id: string; created_ns: number }[];
   /** Items that match the search (all without one). */
   matched: number;
   items: ExperimentItem[];
@@ -536,14 +546,31 @@ export interface CompareParams {
   q?: string;
 }
 
-export function listExperiments(p: { service?: string; cursor?: string }): Promise<{ experiments: ExperimentSummary[]; next_cursor: string }> {
+export function listExperiments(p: { service?: string; name?: string; cursor?: string }): Promise<{ experiments: ExperimentSummary[]; next_cursor: string }> {
   const q = new URLSearchParams();
   if (p.service) q.set("service", p.service);
+  if (p.name) q.set("name", p.name);
   if (p.cursor) q.set("cursor", p.cursor);
   return get(`/api/experiments?${q}`);
 }
 
-/** The name may hold slashes: the server reads the rest of the path. */
+export interface ExperimentName {
+  name: string;
+  runs: number;
+  last_ns: number;
+}
+
+export function listExperimentNames(service?: string): Promise<ExperimentName[]> {
+  const q = service ? `?service=${encodeURIComponent(service)}` : "";
+  return get<{ names: ExperimentName[] }>(`/api/experiment-names${q}`).then((r) => r.names);
+}
+
+/** An ID taken from a name may hold slashes: each part is encoded. */
+const experimentURL = (id: string) => `/api/experiments/${id.split("/").map(encodeURIComponent).join("/")}`;
+
+/** Deletes a run with its traces and scores. */
+export const deleteExperiment = (id: string) => request<{ deleted_traces: number }>("DELETE", experimentURL(id), {});
+
 /** item | duration | cost | status | score:<name> */
 export interface ItemParams {
   sort?: string;
@@ -552,14 +579,14 @@ export interface ItemParams {
   q?: string;
 }
 
-export function getExperiment(name: string, p: ItemParams = {}): Promise<ExperimentDetail> {
+export function getExperiment(id: string, p: ItemParams = {}): Promise<ExperimentDetail> {
   const q = new URLSearchParams();
   if (p.sort && p.sort !== "item") q.set("sort", p.sort);
   if (p.desc) q.set("desc", "1");
   if (p.limit) q.set("limit", String(p.limit));
   if (p.q) q.set("q", p.q);
   const qs = q.toString();
-  return get(`/api/experiments/${name.split("/").map(encodeURIComponent).join("/")}${qs ? `?${qs}` : ""}`);
+  return get(`${experimentURL(id)}${qs ? `?${qs}` : ""}`);
 }
 
 export function compareExperiments(a: string, b: string, p: CompareParams = {}): Promise<ExperimentComparison> {

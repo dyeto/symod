@@ -45,7 +45,7 @@ def test_score_targets(server):
     with pytest.raises(ValueError, match="value or a label"):
         symod.score("x", trace_id="a" * 32)
     symod.score("note", label="later", explanation="sent after the trace", source="human", trace_id="b" * 32)
-    symod.score("f1", value=0.5, experiment="some-experiment")
+    symod.score("f1", value=0.5, experiment_id="some-run")
     with pytest.raises(SymodError, match="boolean"):
         symod.score("note", value=True, trace_id="b" * 32, span_id="c" * 16)
         symod.score("note", value=1, trace_id="b" * 32)
@@ -108,12 +108,13 @@ def test_run_experiment(server):
     assert res.errors == 1 and res.send_error is None
     assert res.scores["accuracy"]["value"] == 0.75
     assert res.summary()["exact"] == {"count": 3, "true": 1.0}
-    assert res.url == server.url + "/experiments/calc-v1"
+    assert len(res.id) == 32 and res.url == server.url + "/experiments/" + res.id
     assert "calc-v1: 4 items, 1 errors" in str(res)
 
-    d = server.wait(exp_path("calc-v1"), lambda d: d["experiment"]["traces"] == 4 and d["experiment"]["errors"] == 2)
+    d = server.wait(exp_path(res.id), lambda d: d["experiment"]["traces"] == 4 and d["experiment"]["errors"] == 2)
     e = d["experiment"]
-    assert e["service"] == "calc" and e["items"] == 4
+    assert e["name"] == "calc-v1" and e["service"] == "calc" and e["items"] == 4
+    assert e["metadata"] == {"prompt": "v1"} and e["ended_ns"] is not None
     assert e["scores"][0]["name"] == "accuracy" and e["scores"][0]["explanation"] == "3 scored"
     items = {it["item"]: it for it in d["items"]}
     assert items["q1"]["input"] == "2+2" and items["q1"]["output"] == "4"
@@ -124,8 +125,29 @@ def test_run_experiment(server):
 
     t = server.get(f"/api/traces/{by_id['q4'].trace_id}")
     root = next(s for s in t["spans"] if not s.get("parent_id"))
-    assert root["payload"]["attributes"]["metadata"] == '{"prompt": "v1"}'
-    assert root["experiment"] == "calc-v1" and root["item"] == "q4"
+    assert "metadata" not in root["payload"]["attributes"]  # stored once, with the run
+    assert root["experiment_id"] == res.id and root["item"] == "q4"
+
+
+def test_same_name_runs_stay_apart(server):
+    symod.register(base_url=server.url, project="calc", auto_instrument=False)
+    data = [{"id": "q1", "input": "2+2", "expected": "4"}]
+    first = symod.run_experiment("again", data, calc, experiment_scorers=[lambda_free_accuracy(0.5)], metadata={"v": 1})
+    second = symod.run_experiment("again", data, calc, experiment_scorers=[lambda_free_accuracy(0.9)], metadata={"v": 2})
+    assert first.id != second.id
+    runs = server.wait("/api/experiments?name=again", lambda r: len(r["experiments"]) == 2)["experiments"]
+    by_id = {r["id"]: r for r in runs}
+    assert by_id[first.id]["scores"][0]["value"] == 0.5 and by_id[first.id]["metadata"] == {"v": 1}
+    assert by_id[second.id]["scores"][0]["value"] == 0.9 and by_id[second.id]["metadata"] == {"v": 2}
+    names = server.get("/api/experiment-names?service=calc")["names"]
+    assert {"name": "again", "runs": 2} in [{"name": n["name"], "runs": n["runs"]} for n in names]
+
+
+def lambda_free_accuracy(v):
+    def accuracy(results):
+        return v
+
+    return accuracy
 
 
 def test_hashed_ids_are_stable(server):
@@ -142,7 +164,7 @@ def test_hashed_ids_are_stable(server):
     assert sorted(r.id for r in a.items) == sorted(r.id for r in b.items)
     assert all(len(r.id) == 16 for r in a.items)
     c = server.wait(
-        "/api/experiments/compare?a=hash-a&b=hash-b",
+        f"/api/experiments/compare?a={a.id}&b={b.id}",
         lambda c: len(c["items"]) == 3,
     )
     assert c["only_a"] == [] and c["only_b"] == []
@@ -192,7 +214,7 @@ def test_langchain_is_traced_under_the_item(server):
 
     res = symod.run_experiment("lc-v1", [{"id": "fr", "input": "Capital of France?"}], ask, scorers=[judge])
     assert res.items[0].output == "Paris" and res.items[0].scores["judge"] == {"value": True}
-    d = server.wait(exp_path("lc-v1"), lambda d: d["items"] and d["items"][0]["trace"]["llm_count"] == 1)
+    d = server.wait(exp_path(res.id), lambda d: d["items"] and d["items"][0]["trace"]["llm_count"] == 1)
     assert d["items"][0]["trace"]["span_count"] == 2  # the item span and the model call, no judge
 
 

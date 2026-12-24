@@ -3,21 +3,30 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 )
 
-// ExperimentSummary is one experiment: the traces that share a
-// symod.experiment.name, added up. Cost, tokens and errors count every trace,
-// retries included; scores count the latest trace of each item.
+// ExperimentSummary is one experiment run (a row of experiments) with its
+// traces added up. Cost, tokens and errors count every trace, retries
+// included; scores count the latest trace of each item.
 type ExperimentSummary struct {
+	ID   string `json:"id"`
 	Name string `json:"name"`
-	// Service is the project of its traces (the first by name if they differ).
+	// Service is the run's project.
 	Service string `json:"service"`
+	// Metadata is the JSON object sent with PUT /v1/experiments, if any.
+	Metadata json.RawMessage `json:"metadata,omitempty"`
+	// CreatedNs is when the run was created (by PUT or its first span);
+	// EndedNs when PUT marked it ended, nil otherwise. The list is ordered by
+	// CreatedNs.
+	CreatedNs int64  `json:"created_ns"`
+	EndedNs   *int64 `json:"ended_ns"`
 	// FirstNs and LastNs are when the first and the latest trace started;
-	// EndNs when the last one ended. The list is ordered by LastNs.
+	// EndNs when the last one ended. 0 without traces.
 	FirstNs   int64   `json:"first_ns"`
 	LastNs    int64   `json:"last_ns"`
 	EndNs     int64   `json:"end_ns"`
@@ -31,7 +40,7 @@ type ExperimentSummary struct {
 	// P50Ns and P95Ns are trace durations, every trace counted.
 	P50Ns int64 `json:"p50_ns"`
 	P95Ns int64 `json:"p95_ns"`
-	// Scores are the experiment's own scores (sent with "experiment" as target).
+	// Scores are the experiment's own scores (sent with "experiment_id" as target).
 	Scores []Score `json:"scores"`
 	// ItemScores sums up the trace scores of each item's latest trace, by name.
 	ItemScores []ItemScoreSummary `json:"item_scores"`
@@ -51,13 +60,26 @@ type ItemScoreSummary struct {
 	OtherLabels int64        `json:"other_labels"`
 }
 
-const experimentCols = `experiment, MIN(service), MIN(start_ns), MAX(start_ns), MAX(end_ns), COUNT(*),
-	COUNT(DISTINCT NULLIF(item, '')), SUM(status = 'error'), SUM(tokens_in), SUM(tokens_out), SUM(cost), SUM(unpriced)`
+// experimentFrom selects runs with their traces added up; callers add a
+// WHERE on e and end with GROUP BY e.id.
+const experimentFrom = `SELECT e.id, e.name, e.service, e.metadata, e.created_at, e.ended_at,
+	COALESCE(MIN(t.start_ns), 0), COALESCE(MAX(t.start_ns), 0), COALESCE(MAX(t.end_ns), 0), COUNT(t.trace_id),
+	COUNT(DISTINCT NULLIF(t.item, '')), COALESCE(SUM(t.status = 'error'), 0), COALESCE(SUM(t.tokens_in), 0),
+	COALESCE(SUM(t.tokens_out), 0), COALESCE(SUM(t.cost), 0), COALESCE(SUM(t.unpriced), 0)
+	FROM experiments e LEFT JOIN traces t ON t.experiment_id = e.id`
 
 func scanExperiment(sc interface{ Scan(...any) error }) (ExperimentSummary, error) {
 	var e ExperimentSummary
-	err := sc.Scan(&e.Name, &e.Service, &e.FirstNs, &e.LastNs, &e.EndNs, &e.Traces, &e.Items, &e.Errors,
-		&e.TokensIn, &e.TokensOut, &e.Cost, &e.Unpriced)
+	var meta string
+	var ended sql.NullInt64
+	err := sc.Scan(&e.ID, &e.Name, &e.Service, &meta, &e.CreatedNs, &ended, &e.FirstNs, &e.LastNs, &e.EndNs,
+		&e.Traces, &e.Items, &e.Errors, &e.TokensIn, &e.TokensOut, &e.Cost, &e.Unpriced)
+	if meta != "" {
+		e.Metadata = json.RawMessage(meta)
+	}
+	if ended.Valid {
+		e.EndedNs = &ended.Int64
+	}
 	e.Scores, e.ItemScores = []Score{}, []ItemScoreSummary{}
 	return e, err
 }
@@ -65,35 +87,43 @@ func scanExperiment(sc interface{ Scan(...any) error }) (ExperimentSummary, erro
 // ExperimentFilter selects experiments for the list.
 type ExperimentFilter struct {
 	Service string
-	Limit   int
-	// Cursor continues after the last row of the previous page: "<last_ns>:<name>".
+	// Name keeps the runs of one experiment name.
+	Name  string
+	Limit int
+	// Cursor continues after the last row of the previous page: "<created_ns>:<id>".
 	Cursor string
 }
 
-// ListExperiments returns experiments, most recently run first, and the
-// cursor for the next page ("" if none). With a service, only that
-// project's traces are counted.
+// ListExperiments returns experiment runs, most recently created first, and
+// the cursor for the next page ("" if none).
 func (s *Store) ListExperiments(ctx context.Context, f ExperimentFilter) ([]ExperimentSummary, string, error) {
 	if f.Limit <= 0 || f.Limit > 200 {
 		f.Limit = 50
 	}
-	q := `SELECT ` + experimentCols + ` FROM traces WHERE experiment != ''`
+	var where []string
 	var args []any
 	if f.Service != "" {
-		q += " AND service = ?"
+		where = append(where, "e.service = ?")
 		args = append(args, f.Service)
 	}
-	q += " GROUP BY experiment"
+	if f.Name != "" {
+		where = append(where, "e.name = ?")
+		args = append(args, f.Name)
+	}
 	if f.Cursor != "" {
-		v, name, ok := strings.Cut(f.Cursor, ":")
+		v, id, ok := strings.Cut(f.Cursor, ":")
 		ns, err := strconv.ParseInt(v, 10, 64) // bound as an integer, as in ListSessions
 		if !ok || err != nil {
 			return nil, "", ErrBadCursor
 		}
-		q += " HAVING MAX(start_ns) < ? OR (MAX(start_ns) = ? AND experiment < ?)"
-		args = append(args, ns, ns, name)
+		where = append(where, "(e.created_at < ? OR (e.created_at = ? AND e.id < ?))")
+		args = append(args, ns, ns, id)
 	}
-	q += " ORDER BY MAX(start_ns) DESC, experiment DESC LIMIT ?"
+	q := experimentFrom
+	if len(where) > 0 {
+		q += " WHERE " + strings.Join(where, " AND ")
+	}
+	q += " GROUP BY e.id ORDER BY e.created_at DESC, e.id DESC LIMIT ?"
 	args = append(args, f.Limit+1)
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -116,62 +146,52 @@ func (s *Store) ListExperiments(ctx context.Context, f ExperimentFilter) ([]Expe
 	if len(out) > f.Limit {
 		out = out[:f.Limit]
 		last := out[len(out)-1]
-		next = fmt.Sprintf("%d:%s", last.LastNs, last.Name)
+		next = fmt.Sprintf("%d:%s", last.CreatedNs, last.ID)
 	}
-	if err := s.fillExperiments(ctx, out, f.Service); err != nil {
+	if err := s.fillExperiments(ctx, out); err != nil {
 		return nil, "", err
 	}
 	return out, next, nil
 }
 
-// inList returns "(?,?,…)" and the names as arguments.
-func inList(names []string) (string, []any) {
-	args := make([]any, len(names))
-	for i, n := range names {
+// inList returns "(?,?,…)" and the values as arguments.
+func inList(values []string) (string, []any) {
+	args := make([]any, len(values))
+	for i, n := range values {
 		args[i] = n
 	}
-	return "(" + strings.TrimSuffix(strings.Repeat("?,", len(names)), ",") + ")", args
+	return "(" + strings.TrimSuffix(strings.Repeat("?,", len(values)), ",") + ")", args
 }
 
-// latestItems selects, for the given experiments, the latest trace of each
-// item: (experiment, item, trace_id, runs). Its arguments are the names, then
-// the service if not "".
-func latestItems(names []string, service string) (string, []any) {
-	in, args := inList(names)
-	q := `SELECT experiment, item, trace_id, runs FROM (
-		SELECT experiment, item, trace_id,
-			ROW_NUMBER() OVER (PARTITION BY experiment, item ORDER BY start_ns DESC, trace_id DESC) AS rn,
-			COUNT(*) OVER (PARTITION BY experiment, item) AS runs
-		FROM traces WHERE item != '' AND experiment IN ` + in
-	if service != "" {
-		q += " AND service = ?"
-		args = append(args, service)
-	}
+// latestItems selects, for the given runs, the latest trace of each item:
+// (experiment_id, item, trace_id, runs). Its arguments are the IDs.
+func latestItems(ids []string) (string, []any) {
+	in, args := inList(ids)
+	q := `SELECT experiment_id, item, trace_id, runs FROM (
+		SELECT experiment_id, item, trace_id,
+			ROW_NUMBER() OVER (PARTITION BY experiment_id, item ORDER BY start_ns DESC, trace_id DESC) AS rn,
+			COUNT(*) OVER (PARTITION BY experiment_id, item) AS runs
+		FROM traces WHERE item != '' AND experiment_id IN ` + in
 	return q + `) WHERE rn = 1`, args
 }
 
 // fillExperiments adds durations, the experiment scores and the item score
-// summaries to experiments.
-func (s *Store) fillExperiments(ctx context.Context, exps []ExperimentSummary, service string) error {
+// summaries to experiment runs.
+func (s *Store) fillExperiments(ctx context.Context, exps []ExperimentSummary) error {
 	if len(exps) == 0 {
 		return nil
 	}
-	names := make([]string, len(exps))
-	byName := map[string]*ExperimentSummary{}
+	ids := make([]string, len(exps))
+	byID := map[string]*ExperimentSummary{}
 	for i := range exps {
-		names[i] = exps[i].Name
-		byName[exps[i].Name] = &exps[i]
+		ids[i] = exps[i].ID
+		byID[exps[i].ID] = &exps[i]
 	}
-	in, args := inList(names)
+	in, args := inList(ids)
 
 	// Durations: SQLite has no percentile function, read them at their rank.
-	q := `SELECT experiment, end_ns - start_ns AS d FROM traces WHERE experiment IN ` + in
-	dargs := append([]any{}, args...)
-	if service != "" {
-		q += " AND service = ?"
-		dargs = append(dargs, service)
-	}
-	rows, err := s.db.QueryContext(ctx, q+" ORDER BY experiment, d", dargs...)
+	rows, err := s.db.QueryContext(ctx, `SELECT experiment_id, end_ns - start_ns AS d FROM traces
+		WHERE experiment_id IN `+in+` ORDER BY experiment_id, d`, args...)
 	if err != nil {
 		return err
 	}
@@ -191,7 +211,7 @@ func (s *Store) fillExperiments(ctx context.Context, exps []ExperimentSummary, s
 	}
 	for name, ds := range durations {
 		n := int64(len(ds))
-		byName[name].P50Ns, byName[name].P95Ns = ds[(n-1)/2], ds[p95Rank(n)]
+		byID[name].P50Ns, byID[name].P95Ns = ds[(n-1)/2], ds[p95Rank(n)]
 	}
 
 	// The experiments' own scores.
@@ -207,7 +227,7 @@ func (s *Store) fillExperiments(ctx context.Context, exps []ExperimentSummary, s
 			rows.Close()
 			return err
 		}
-		byName[target].Scores = append(byName[target].Scores, sc)
+		byID[target].Scores = append(byID[target].Scores, sc)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -219,11 +239,11 @@ func (s *Store) fillExperiments(ctx context.Context, exps []ExperimentSummary, s
 	if err != nil {
 		return err
 	}
-	latest, largs := latestItems(names, service)
+	latest, largs := latestItems(ids)
 	rows, err = s.db.QueryContext(ctx, `WITH latest AS (`+latest+`)
-		SELECT l.experiment, sc.name, COUNT(*), COUNT(sc.value), MAX(sc.is_bool), AVG(sc.value)
+		SELECT l.experiment_id, sc.name, COUNT(*), COUNT(sc.value), MAX(sc.is_bool), AVG(sc.value)
 		FROM latest l JOIN scores sc ON sc.scope = 'trace' AND sc.target = l.trace_id
-		GROUP BY l.experiment, sc.name ORDER BY l.experiment, sc.name`, largs...)
+		GROUP BY l.experiment_id, sc.name ORDER BY l.experiment_id, sc.name`, largs...)
 	if err != nil {
 		return err
 	}
@@ -241,7 +261,7 @@ func (s *Store) fillExperiments(ctx context.Context, exps []ExperimentSummary, s
 		}
 		sum.Direction = directionOf(directions, sum.Name)
 		sum.Labels = []LabelCount{}
-		e := byName[exp]
+		e := byID[exp]
 		e.ItemScores = append(e.ItemScores, sum)
 	}
 	rows.Close()
@@ -250,14 +270,14 @@ func (s *Store) fillExperiments(ctx context.Context, exps []ExperimentSummary, s
 	}
 	for _, e := range exps {
 		for i := range e.ItemScores {
-			index[[2]string{e.Name, e.ItemScores[i].Name}] = &e.ItemScores[i]
+			index[[2]string{e.ID, e.ItemScores[i].Name}] = &e.ItemScores[i]
 		}
 	}
 	rows, err = s.db.QueryContext(ctx, `WITH latest AS (`+latest+`)
-		SELECT l.experiment, sc.name, sc.label, COUNT(*) AS n
+		SELECT l.experiment_id, sc.name, sc.label, COUNT(*) AS n
 		FROM latest l JOIN scores sc ON sc.scope = 'trace' AND sc.target = l.trace_id
-		WHERE sc.label != '' GROUP BY l.experiment, sc.name, sc.label
-		ORDER BY l.experiment, sc.name, n DESC, sc.label`, largs...)
+		WHERE sc.label != '' GROUP BY l.experiment_id, sc.name, sc.label
+		ORDER BY l.experiment_id, sc.name, n DESC, sc.label`, largs...)
 	if err != nil {
 		return err
 	}
@@ -301,9 +321,20 @@ type ExperimentItem struct {
 	Scores []Score `json:"scores"`
 }
 
-// ExperimentDetail is one experiment with a page of its items.
+// ExperimentRun is a run listed by its ID and creation time.
+type ExperimentRun struct {
+	ID        string `json:"id"`
+	CreatedNs int64  `json:"created_ns"`
+}
+
+// MaxOtherRuns caps the other runs of the same name GetExperiment lists.
+const MaxOtherRuns = 20
+
+// ExperimentDetail is one experiment run with a page of its items.
 type ExperimentDetail struct {
 	Experiment ExperimentSummary `json:"experiment"`
+	// OtherRuns are the other runs with the same name, most recent first.
+	OtherRuns []ExperimentRun `json:"other_runs"`
 	// Matched counts the items that match the search (all of them without
 	// one); Items holds the first Limit of them in the order asked.
 	Matched int              `json:"matched"`
@@ -337,21 +368,39 @@ const itemTextMax = 500
 // GetExperiment returns an experiment and a page of its items. The summary
 // covers every item: ranking loads only each item's latest trace and score
 // values, and the texts and full scores are read for the returned page
-// only. It returns sql.ErrNoRows if no trace has this experiment name.
-func (s *Store) GetExperiment(ctx context.Context, name string, o ItemOptions) (*ExperimentDetail, error) {
-	if name == "" {
+// only. It returns sql.ErrNoRows if there is no run with this ID.
+func (s *Store) GetExperiment(ctx context.Context, id string, o ItemOptions) (*ExperimentDetail, error) {
+	if id == "" {
 		return nil, sql.ErrNoRows
 	}
 	if o.Limit <= 0 || o.Limit > 500 {
 		o.Limit = 50
 	}
-	e, err := s.experimentSummary(ctx, name)
+	e, err := s.experimentSummary(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	d := &ExperimentDetail{Experiment: *e, Items: []ExperimentItem{}, Unassigned: []TraceSummary{}}
+	d := &ExperimentDetail{Experiment: *e, OtherRuns: []ExperimentRun{}, Items: []ExperimentItem{}, Unassigned: []TraceSummary{}}
 
-	all, err := s.lightItems(ctx, name)
+	others, err := s.db.QueryContext(ctx, `SELECT id, created_at FROM experiments WHERE name = ? AND id != ?
+		ORDER BY created_at DESC, id DESC LIMIT ?`, e.Name, id, MaxOtherRuns)
+	if err != nil {
+		return nil, err
+	}
+	for others.Next() {
+		var r ExperimentRun
+		if err := others.Scan(&r.ID, &r.CreatedNs); err != nil {
+			others.Close()
+			return nil, err
+		}
+		d.OtherRuns = append(d.OtherRuns, r)
+	}
+	others.Close()
+	if err := others.Err(); err != nil {
+		return nil, err
+	}
+
+	all, err := s.lightItems(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -375,13 +424,13 @@ func (s *Store) GetExperiment(ctx context.Context, name string, o ItemOptions) (
 		return nil, err
 	}
 
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM traces WHERE experiment = ? AND item = ''`, name).
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM traces WHERE experiment_id = ? AND item = ''`, id).
 		Scan(&d.UnassignedCount); err != nil {
 		return nil, err
 	}
 	if d.UnassignedCount > 0 {
-		rows, err := s.db.QueryContext(ctx, `SELECT `+traceCols+` FROM traces WHERE experiment = ? AND item = ''
-			ORDER BY start_ns DESC, trace_id DESC LIMIT ?`, name, MaxUnassigned)
+		rows, err := s.db.QueryContext(ctx, `SELECT `+traceCols+` FROM traces WHERE experiment_id = ? AND item = ''
+			ORDER BY start_ns DESC, trace_id DESC LIMIT ?`, id, MaxUnassigned)
 		if err != nil {
 			return nil, err
 		}
@@ -460,15 +509,14 @@ func statusRank(s string) float64 {
 	return 1
 }
 
-// experimentSummary returns one experiment's summary, or sql.ErrNoRows.
-func (s *Store) experimentSummary(ctx context.Context, name string) (*ExperimentSummary, error) {
-	e, err := scanExperiment(s.db.QueryRowContext(ctx,
-		`SELECT `+experimentCols+` FROM traces WHERE experiment = ? GROUP BY experiment`, name))
+// experimentSummary returns one run's summary, or sql.ErrNoRows.
+func (s *Store) experimentSummary(ctx context.Context, id string) (*ExperimentSummary, error) {
+	e, err := scanExperiment(s.db.QueryRowContext(ctx, experimentFrom+` WHERE e.id = ? GROUP BY e.id`, id))
 	if err != nil {
 		return nil, err
 	}
 	exps := []ExperimentSummary{e}
-	if err := s.fillExperiments(ctx, exps, ""); err != nil {
+	if err := s.fillExperiments(ctx, exps); err != nil {
 		return nil, err
 	}
 	return &exps[0], nil

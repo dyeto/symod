@@ -1,6 +1,6 @@
 # Database schema
 
-SQLite (WAL). The server creates the tables and adds missing columns at startup (`internal/store`).
+SQLite (WAL). The server creates the tables at startup (`internal/store`), all `CREATE ... IF NOT EXISTS`.
 All times are Unix nanoseconds. Costs are in USD.
 
 ## Traces
@@ -23,7 +23,7 @@ One row per span, as received.
 | cache_read, cache_write | INTEGER | cached prompt tokens |
 | cost | REAL | NULL = unknown price |
 | session_id | TEXT | |
-| experiment, item | TEXT | set for experiment runs |
+| experiment_id, item | TEXT | set on the root span of an experiment item: → `experiments.id`, item ID |
 
 Index: `spans_tool (name, status, trace_id) WHERE kind = 'tool'`.
 
@@ -52,9 +52,23 @@ One row per trace, a summary computed from its spans on each insert.
 | ingested_at | INTEGER | |
 | cost | REAL | total of priced spans |
 | unpriced | INTEGER | spans with tokens but no price |
-| experiment, item | TEXT | |
+| experiment_id, item | TEXT | `''` outside experiment runs |
 
-Indexes: `traces_start`, `traces_service_start`, `traces_session`, `traces_experiment`.
+Indexes: `traces_start`, `traces_service_start`, `traces_session`, `traces_experiment`, `traces_retention` (`start_ns` where `experiment_id = ''`).
+
+### `experiments`
+One row per experiment run, created by `PUT /v1/experiments/{id}` or by its first span. Never deleted by retention.
+
+| Column | Type | Note |
+|---|---|---|
+| id | TEXT | primary key: `symod.experiment.id`, else the name |
+| name | TEXT | groups the runs of one evaluation; several runs can share it |
+| service | TEXT | project |
+| metadata | TEXT | JSON object from the user's code, `''` if none |
+| created_at | INTEGER | |
+| ended_at | INTEGER | NULL until marked ended |
+
+Indexes: `experiments_name (name, created_at)`, `experiments_created (created_at DESC, id)`.
 
 ## Scores
 
@@ -63,7 +77,7 @@ Indexes: `traces_start`, `traces_service_start`, `traces_session`, `traces_exper
 | Column | Type | Note |
 |---|---|---|
 | scope | TEXT | trace, span, experiment, session |
-| target | TEXT | trace ID (trace and span scores), experiment name or session ID |
+| target | TEXT | trace ID (trace and span scores), experiment ID or session ID |
 | span_id | TEXT | only for span scores, else `''` |
 | name | TEXT | |
 | value | REAL | NULL if the score is only a label |

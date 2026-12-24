@@ -31,14 +31,14 @@ export function TracesPage() {
   const toolFailed = tool !== "" && params.get("tool_failed") === "1";
   const score = readCondition(params);
   const scoreKey = score ? conditionText(score) : "";
-  const experiment = params.get("experiment") ?? "";
-  const item = experiment ? (params.get("item") ?? "") : "";
+  const experimentId = params.get("experiment_id") ?? "";
+  const item = experimentId ? (params.get("item") ?? "") : "";
   const q = params.get("q") ?? "";
   const live = useLiveInterval();
 
   const query = useInfiniteQuery({
-    queryKey: ["traces", service, status, tool, toolFailed, scoreKey, experiment, item, q],
-    queryFn: ({ pageParam }) => listTraces({ service, status, tool, toolFailed, score, experiment, item, q, cursor: pageParam }),
+    queryKey: ["traces", service, status, tool, toolFailed, scoreKey, experimentId, item, q],
+    queryFn: ({ pageParam }) => listTraces({ service, status, tool, toolFailed, score, experimentId, item, q, cursor: pageParam }),
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor || undefined,
     refetchInterval: live,
@@ -59,7 +59,7 @@ export function TracesPage() {
   }, [traces, query.data]);
   useEffect(() => {
     seen.current = null; // filters changed: what is listed is not "new"
-  }, [service, status, tool, toolFailed, scoreKey, experiment, item, q]);
+  }, [service, status, tool, toolFailed, scoreKey, experimentId, item, q]);
 
   // Re-render every 15s so relative times stay current.
   const [now, setNow] = useState(Date.now());
@@ -207,7 +207,7 @@ export function TracesPage() {
 
   const clearExperiment = () => {
     const next = new URLSearchParams(params);
-    next.delete("experiment");
+    next.delete("experiment_id");
     next.delete("item");
     setParams(next);
   };
@@ -226,7 +226,7 @@ export function TracesPage() {
     return () => clearTimeout(id);
   }, [text, q, params, setParams]);
 
-  const noTracesAtAll = query.isSuccess && traces.length === 0 && !service && !status && !tool && !score && !experiment && !q;
+  const noTracesAtAll = query.isSuccess && traces.length === 0 && !service && !status && !tool && !score && !experimentId && !q;
 
   return (
     <>
@@ -283,11 +283,11 @@ export function TracesPage() {
             </button>
           </span>
         )}
-        {experiment && (
+        {experimentId && (
           <span className="ml-2 inline-flex h-6 min-w-0 items-center gap-1.5 rounded-md border bg-surface pr-0.5 pl-2 text-[12px]">
             <FlaskConical className="size-3 shrink-0 text-muted" />
-            <span className="truncate font-mono">
-              {experiment}
+            <span className="truncate font-mono" title={experimentId}>
+              {traces[0]?.experiment_name || experimentId}
               {item && <span className="text-muted"> · {item}</span>}
             </span>
             <button onClick={clearExperiment} aria-label="Remove experiment filter" className="flex size-5 cursor-pointer items-center justify-center rounded text-muted hover:text-foreground">

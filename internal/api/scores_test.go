@@ -102,7 +102,7 @@ func TestPostScores(t *testing.T) {
 	}
 
 	// Experiment and session targets.
-	e.mustSend(t, `{"experiment":"prompt-v2","name":"f1","value":0.83}`)
+	e.mustSend(t, `{"experiment_id":"prompt-v2","name":"f1","value":0.83}`)
 	e.mustSend(t, `{"session_id":"conv-1","name":"resolved","value":true}`)
 }
 
@@ -113,12 +113,12 @@ func TestScoreValidation(t *testing.T) {
 	tr := `"trace_id":"` + traceA + `"`
 	cases := []struct{ body, want string }{
 		{`{"name":"x","value":1}`, "exactly one target"},
-		{`{` + tr + `,"experiment":"e","name":"x","value":1}`, "exactly one target"},
+		{`{` + tr + `,"experiment_id":"e","name":"x","value":1}`, "exactly one target"},
 		{`{"trace_id":"abc","name":"x","value":1}`, "trace_id"},
 		{`{"trace_id":"` + strings.Repeat("0", 32) + `","name":"x","value":1}`, "trace_id"},
 		{`{` + tr + `,"span_id":"zz","name":"x","value":1}`, "span_id"},
-		{`{"span_id":"00f067aa0ba902b7","experiment":"e","name":"x","value":1}`, "span_id needs trace_id"},
-		{`{"experiment":"` + strings.Repeat("e", 201) + `","name":"x","value":1}`, "experiment"},
+		{`{"span_id":"00f067aa0ba902b7","experiment_id":"e","name":"x","value":1}`, "span_id needs trace_id"},
+		{`{"experiment_id":"` + strings.Repeat("e", 201) + `","name":"x","value":1}`, "experiment"},
 		{`{` + tr + `,"name":"","value":1}`, "name"},
 		{`{` + tr + `,"name":"has space","value":1}`, "name"},
 		{`{` + tr + `,"name":"` + strings.Repeat("n", 65) + `","value":1}`, "name"},
@@ -187,7 +187,7 @@ func TestScoreKinds(t *testing.T) {
 		t.Fatalf("delete again: %d", status)
 	}
 	e.mustSend(t, `{"trace_id":"`+traceA+`","name":"good","value":true}`)
-	if status, _ := e.send(t, "DELETE", `{"experiment":"nope","name":"good","value":1}`); status != 400 {
+	if status, _ := e.send(t, "DELETE", `{"experiment_id":"nope","name":"good","value":1}`); status != 400 {
 		t.Fatalf("delete with value: %d", status)
 	}
 }
@@ -213,7 +213,7 @@ func TestScoreFilterAndSummaries(t *testing.T) {
 		{"trace_id":"`+ids[1]+`","name":"verdict","label":"fail"},
 		{"trace_id":"`+ids[2]+`","name":"verdict","label":"pass"},
 		{"trace_id":"`+strings.Repeat("9", 32)+`","name":"correctness","value":0},
-		{"experiment":"e1","name":"correctness","value":0}]}`)
+		{"experiment_id":"e1","name":"correctness","value":0}]}`)
 
 	count := func(q string) int {
 		var list listResp

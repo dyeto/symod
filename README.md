@@ -137,35 +137,41 @@ Scores show on the trace, filter the trace list, and the Scores page shows each 
 
 ### Experiments
 
-An experiment is one pass of a dataset through your agent: one trace per item, whose root span carries `symod.experiment.name` and `symod.experiment.item.id`. Symod groups them, and compares two experiments item by item. With the SDK, which runs the items concurrently, traces each one, runs your scorers and sends the scores:
+An experiment run is one pass of a dataset through your agent: one trace per item, whose root span carries `symod.experiment.id` (one per run), `symod.experiment.name` and `symod.experiment.item.id`. Runs of the same name stay apart, and Symod compares two runs item by item. With the SDK, which runs the items concurrently, traces each one, runs your scorers and sends the scores:
 
 ```python
 def correct(output, expected):
     return output == expected
 
-symod.run_experiment("prompt-v2", data=dataset, task=lambda item: agent.invoke(item["input"]), scorers=[correct])
+symod.run_experiment("prompt-v2", data=dataset, task=lambda item: agent.invoke(item["input"]), scorers=[correct],
+                     metadata={"model": "gpt-4o"})  # stored once with the run
 ```
 
 Without it:
 
 ```python
+import uuid
 from opentelemetry import trace
 import requests
 
+run_id = uuid.uuid4().hex  # a new one for each run
 tracer = trace.get_tracer("experiments")
 for item in dataset:
     with tracer.start_as_current_span("item") as span:
-        span.set_attribute("symod.experiment.name", "prompt-v2-2026-12-18")
-        span.set_attribute("symod.experiment.item.id", item["id"])  # the same in every experiment
+        span.set_attribute("symod.experiment.id", run_id)
+        span.set_attribute("symod.experiment.name", "prompt-v2")
+        span.set_attribute("symod.experiment.item.id", item["id"])  # the same in every run
         output = agent.invoke(item["input"])
         trace_id = format(span.get_span_context().trace_id, "032x")
     requests.post("http://localhost:8338/v1/scores",
                   json={"trace_id": trace_id, "name": "correct", "value": output == item["expected"]})
 ```
 
-- Scores on an item's trace are its item scores; a score for the whole experiment (an F1, a pass rate) is sent with `"experiment": "<name>"` instead of `trace_id`.
-- Run an item again under the same name and its latest trace counts; every run counts in cost and errors.
-- The Experiments page lists them with their items, cost, errors, latency and scores. Tick two to compare: totals side by side, then each item `A → B`, green when better and red when worse by the score's direction (set on the Scores page).
+- Scores on an item's trace are its item scores; a score for the whole run (an F1, a pass rate) is sent with `"experiment_id": "<run ID>"` instead of `trace_id`.
+- Without `symod.experiment.id`, the name is the ID: every run of that name goes into one run.
+- `PUT /v1/experiments/<run ID>` (API key) with `{"name": "...", "metadata": {...}}` stores the run's metadata, shown on its page; `{"name": "...", "ended": true}` marks it ended. The SDK does both.
+- Run an item again in the same run and its latest trace counts; every trace counts in cost and errors.
+- The Experiments page lists the runs, newest first, with a name filter. Tick two to compare: totals side by side, then each item `A → B`, green when better and red when worse by the score's direction (set on the Scores page). A member or admin can delete a run, with its traces and scores.
 
 ## Configuration
 
@@ -181,6 +187,9 @@ Environment variables only:
 | `SYMOD_SESSION_DAYS` | `7`                                    | Login session length in days |
 | `SYMOD_ADMIN_USER`, `SYMOD_ADMIN_PASSWORD` | none             | Create the admin account at startup, if none exists |
 | `SYMOD_INGEST_KEY` | none                                     | An API key from the environment, accepted on `/v1/traces` |
+| `SYMOD_RETENTION` | none (keep everything)                    | Delete traces older than this: days (`30d`) or hours (`720h`), at least 1 hour |
+
+**Retention.** With `SYMOD_RETENTION`, symod deletes older traces at startup and every hour, with their scores. Experiment runs are never deleted this way: delete them from their page. SQLite reuses the freed space, so the file stops growing, but it does not shrink. To shrink it, stop symod and run `sqlite3 symod.db VACUUM`.
 
 Limits: OTLP requests over 10 MB are rejected (HTTP 413). Inputs, outputs and message contents over 1 MB are truncated and marked as such in the UI.
 

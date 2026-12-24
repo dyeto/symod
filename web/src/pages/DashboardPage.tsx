@@ -6,7 +6,7 @@ import { BarChart, Legend, type ChartPoint, type ChartSeries } from "@/component
 import { TopBar } from "@/components/Layout";
 import { Card, Empty, nameCell, RANGES, RangePicker, rowTime, tableCls, td, th, ViewToggle } from "@/components/dash";
 import { Tooltip } from "@/components/ui/tooltip";
-import { getStats, type Stats, type StatsRange, type ToolStats } from "@/lib/api";
+import { getStats, listServices, type Stats, type StatsRange, type ToolStats } from "@/lib/api";
 import { useLiveInterval } from "@/lib/prefs";
 import { cn, formatCost, formatDuration, formatRelative, formatTokens } from "@/lib/utils";
 
@@ -24,12 +24,17 @@ export function DashboardPage() {
   const [params, setParams] = useSearchParams();
   const service = params.get("service") ?? undefined;
   const range = (RANGES.find((r) => r.value === params.get("range"))?.value ?? "24h") as StatsRange;
+  const live = useLiveInterval(10_000);
   const { data, error } = useQuery({
     queryKey: ["stats", range, service],
     queryFn: () => getStats(range, service),
-    refetchInterval: useLiveInterval(10_000),
+    refetchInterval: live,
     placeholderData: keepPreviousData,
   });
+  // All-time trace counts per project (shared with the project selector):
+  // tells an empty window from an empty database.
+  const { data: services } = useQuery({ queryKey: ["services"], queryFn: listServices, refetchInterval: live });
+  const hasTraces = services?.some((s) => (!service || s.name === service) && s.traces > 0);
 
   const setRange = (r: StatsRange) => {
     const next = new URLSearchParams(params);
@@ -50,21 +55,33 @@ export function DashboardPage() {
         ) : !data ? (
           <div className="p-6 text-[13px] text-muted">Loading…</div>
         ) : (
-          <Dashboard stats={data} range={range} service={service} />
+          <Dashboard stats={data} range={range} service={service} hasTraces={!!hasTraces} onRange={setRange} />
         )}
       </div>
     </>
   );
 }
 
-function Dashboard({ stats, range, service }: { stats: Stats; range: StatsRange; service?: string }) {
+function Dashboard({
+  stats,
+  range,
+  service,
+  hasTraces,
+  onRange,
+}: {
+  stats: Stats;
+  range: StatsRange;
+  service?: string;
+  hasTraces: boolean;
+  onRange: (r: StatsRange) => void;
+}) {
   const t = stats.totals;
   const p = stats.previous;
   const prevLabel = RANGES.find((r) => r.value === range)!.previous;
   const points = (f: (b: Stats["series"][number]) => number[]): ChartPoint[] => stats.series.map((b) => ({ t: b.t, values: f(b) }));
 
-  if (t.traces === 0 && p.traces === 0 && stats.services.length === 0) {
-    return <NoData />;
+  if (t.traces === 0 && stats.services.length === 0) {
+    return hasTraces ? <NoneInWindow range={range} onRange={onRange} service={service} /> : <NoData />;
   }
 
   return (
@@ -498,6 +515,34 @@ function TopTraces({ stats }: { stats: Stats }) {
         </table>
       )}
     </Card>
+  );
+}
+
+/** Traces exist, but none started in this window: offer the longer windows. */
+function NoneInWindow({ range, onRange, service }: { range: StatsRange; onRange: (r: StatsRange) => void; service?: string }) {
+  const i = RANGES.findIndex((r) => r.value === range);
+  const longer = RANGES.slice(i + 1);
+  return (
+    <div className="mx-auto max-w-md p-10 text-center">
+      <h2 className="text-[15px] font-medium">No traces in the last {RANGES[i].label}</h2>
+      <p className="mt-2 text-[13px] text-muted">
+        {service ? <>The project {service} has </> : "There are "}
+        {longer.length > 0 ? "older traces." : "only traces older than 30 days."}
+      </p>
+      {longer.length > 0 && (
+        <div className="mt-4 flex justify-center gap-2">
+          {longer.map((r) => (
+            <button
+              key={r.value}
+              onClick={() => onRange(r.value)}
+              className="h-7 cursor-pointer rounded-md border px-3 text-[13px] hover:bg-surface-2"
+            >
+              Last {r.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -30,15 +30,15 @@ const (
 // scoreIn is one score as sent by the user's code. Value is kept raw to tell
 // a boolean from a number.
 type scoreIn struct {
-	TraceID     string          `json:"trace_id"`
-	SpanID      string          `json:"span_id"`
-	Experiment  string          `json:"experiment"`
-	SessionID   string          `json:"session_id"`
-	Name        string          `json:"name"`
-	Value       json.RawMessage `json:"value"`
-	Label       *string         `json:"label"`
-	Explanation string          `json:"explanation"`
-	Source      string          `json:"source"`
+	TraceID      string          `json:"trace_id"`
+	SpanID       string          `json:"span_id"`
+	ExperimentID string          `json:"experiment_id"`
+	SessionID    string          `json:"session_id"`
+	Name         string          `json:"name"`
+	Value        json.RawMessage `json:"value"`
+	Label        *string         `json:"label"`
+	Explanation  string          `json:"explanation"`
+	Source       string          `json:"source"`
 }
 
 // badRequest is a validation error, with the position of the score in a batch (-1 for a single score).
@@ -116,16 +116,16 @@ func isHex(s string, n int) bool {
 }
 
 // target validates the target fields: exactly one of trace_id (with an
-// optional span_id), experiment or session_id.
+// optional span_id), experiment_id or session_id.
 func (in *scoreIn) target() (scope, target, spanID string, err error) {
 	set := 0
-	for _, v := range []string{in.TraceID, in.Experiment, in.SessionID} {
+	for _, v := range []string{in.TraceID, in.ExperimentID, in.SessionID} {
 		if v != "" {
 			set++
 		}
 	}
 	if set != 1 {
-		return "", "", "", errors.New("give exactly one target: trace_id (with an optional span_id), experiment or session_id")
+		return "", "", "", errors.New("give exactly one target: trace_id (with an optional span_id), experiment_id or session_id")
 	}
 	switch {
 	case in.TraceID != "":
@@ -143,11 +143,11 @@ func (in *scoreIn) target() (scope, target, spanID string, err error) {
 		return store.ScopeSpan, id, span, nil
 	case in.SpanID != "":
 		return "", "", "", errors.New("span_id needs trace_id")
-	case in.Experiment != "":
-		if utf8.RuneCountInString(in.Experiment) > maxTargetName {
-			return "", "", "", fmt.Errorf("experiment must be at most %d characters", maxTargetName)
+	case in.ExperimentID != "":
+		if utf8.RuneCountInString(in.ExperimentID) > maxTargetName {
+			return "", "", "", fmt.Errorf("experiment_id must be at most %d characters", maxTargetName)
 		}
-		return store.ScopeExperiment, in.Experiment, "", nil
+		return store.ScopeExperiment, in.ExperimentID, "", nil
 	default:
 		if utf8.RuneCountInString(in.SessionID) > maxTargetName {
 			return "", "", "", fmt.Errorf("session_id must be at most %d characters", maxTargetName)
@@ -247,11 +247,11 @@ func (h *handlers) putScores(w http.ResponseWriter, r *http.Request) {
 
 // scoreKey is the body of DELETE /v1/scores.
 type scoreKey struct {
-	TraceID    string `json:"trace_id"`
-	SpanID     string `json:"span_id"`
-	Experiment string `json:"experiment"`
-	SessionID  string `json:"session_id"`
-	Name       string `json:"name"`
+	TraceID      string `json:"trace_id"`
+	SpanID       string `json:"span_id"`
+	ExperimentID string `json:"experiment_id"`
+	SessionID    string `json:"session_id"`
+	Name         string `json:"name"`
 }
 
 func (h *handlers) deleteScore(w http.ResponseWriter, r *http.Request) {
@@ -268,7 +268,7 @@ func (h *handlers) deleteScore(w http.ResponseWriter, r *http.Request) {
 		writeBad(w, &badRequest{-1, err.Error()})
 		return
 	}
-	in := scoreIn{TraceID: k.TraceID, SpanID: k.SpanID, Experiment: k.Experiment, SessionID: k.SessionID}
+	in := scoreIn{TraceID: k.TraceID, SpanID: k.SpanID, ExperimentID: k.ExperimentID, SessionID: k.SessionID}
 	scope, target, spanID, err := in.target()
 	if err != nil {
 		writeBad(w, &badRequest{-1, err.Error()})

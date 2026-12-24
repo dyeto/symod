@@ -81,8 +81,8 @@ type lightItem struct {
 	labels map[string]string  // score name -> label, for scores with one
 }
 
-func (s *Store) lightItems(ctx context.Context, name string) (map[string]*lightItem, error) {
-	latest, largs := latestItems([]string{name}, "")
+func (s *Store) lightItems(ctx context.Context, id string) (map[string]*lightItem, error) {
+	latest, largs := latestItems([]string{id})
 	var cols []string
 	for _, c := range strings.Split(traceCols, ",") {
 		cols = append(cols, "t."+strings.TrimSpace(c))
@@ -133,8 +133,8 @@ func (s *Store) lightItems(ctx context.Context, name string) (map[string]*lightI
 	return items, rows.Err()
 }
 
-// CompareExperiments compares a and b. It returns sql.ErrNoRows if either
-// has no trace.
+// CompareExperiments compares the runs a and b. It returns sql.ErrNoRows if
+// either is not a run.
 func (s *Store) CompareExperiments(ctx context.Context, a, b string, o CompareOptions) (*ExperimentComparison, error) {
 	if o.Limit <= 0 || o.Limit > 500 {
 		o.Limit = 25

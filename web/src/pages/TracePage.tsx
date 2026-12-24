@@ -226,14 +226,14 @@ function Summary({ trace }: { trace: TraceSummary }) {
           </Link>
         </Tooltip>
       )}
-      {trace.experiment && (
+      {trace.experiment_id && (
         <Tooltip content={trace.item ? `Item ${trace.item} of this experiment` : "Open the experiment"}>
           <Link
-            to={experimentPath(trace.experiment)}
+            to={experimentPath(trace.experiment_id)}
             className="inline-flex min-w-0 items-center gap-1.5 rounded hover:text-accent hover:underline"
           >
             <FlaskConical className="size-3.5 shrink-0 text-muted" />
-            <span className="truncate font-mono">{trace.experiment}</span>
+            <span className="truncate font-mono">{trace.experiment_name || trace.experiment_id}</span>
             {trace.item && <span className="shrink-0 font-mono text-muted">· {trace.item}</span>}
           </Link>
         </Tooltip>

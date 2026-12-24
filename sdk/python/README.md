@@ -40,14 +40,14 @@ symod.score("user_feedback", value=False, source="human", trace_id=trace_id)
 ```
 
 - `value` is a number or a boolean, `label` a short text (`"pass"`, `"off_topic"`): one or both. `explanation` is optional.
-- The target is `trace_id` (with `span_id` for one span), `experiment` or `session_id`. Without one, the trace being recorded.
+- The target is `trace_id` (with `span_id` for one span), `experiment_id` (a run's `result.id`) or `session_id`. Without one, the trace being recorded.
 - `source` is `"code"` (default), `"human"` or `"llm"`.
 - The same name on the same target replaces the score. A name holds numbers or booleans, set by its first value.
 - Errors from Symod raise `symod.SymodError` with its message.
 
 ## Experiments
 
-An experiment is one pass of a dataset through your agent. Symod shows each item's answer, scores, latency and cost, and compares two experiments item by item.
+An experiment is one pass of a dataset through your agent. Each `run_experiment()` call is a new run with its own ID: running the same name again keeps both runs, so you can compare them. Symod shows each item's answer, scores, latency and cost, and compares two runs item by item.
 
 ```python
 import symod
@@ -85,10 +85,12 @@ print(result)        # items, errors, each score, and the link to the experiment
 - **Experiment scorers**: get the list of `ItemResult` (`id`, `item`, `output`, `error`, `scores`) and return the experiment's own scores, for a metric that is not an average of item scores (F1, a pass rate).
 - **Failures**: an exception in the task or a scorer marks the item's trace as failed, and the experiment goes on. A failed task is not scored.
 - `max_concurrency` (default 4) items run at once. Functions may be async. In Jupyter it works as is; in async code, `await symod.arun_experiment(...)`.
-- `metadata` (a dict) is stored on each item's root span.
-- Returns an `ExperimentResult`: `items`, `scores` (the experiment's), `errors`, `summary()`, `url`.
+- `metadata` (a dict: the model, the prompt version...) is stored once with the run and shown on its page. Nothing else is collected.
+- Returns an `ExperimentResult`: `id` (the run's), `name`, `items`, `scores` (the experiment's), `errors`, `summary()`, `url`.
 
-Without the SDK, the same with plain OpenTelemetry: set `symod.experiment.name` and `symod.experiment.item.id` on each item's root span, and send scores to `POST /v1/scores` (see Symod's README).
+Without the SDK, the same with plain OpenTelemetry: set `symod.experiment.id` (one per run), `symod.experiment.name` and `symod.experiment.item.id` on each item's root span, and send scores to `POST /v1/scores` (see Symod's README).
+
+SDK 0.2 needs a Symod server with experiment runs (`symod.experiment.id`); older servers do not support it.
 
 ## Develop
 
