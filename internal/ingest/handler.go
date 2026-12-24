@@ -37,6 +37,11 @@ func Handler(sink Sink, log *slog.Logger) http.Handler {
 			return
 		}
 		spans := Convert(req)
+		for _, sp := range spans {
+			if RefusedExperiment(sp) {
+				log.Warn(`experiment ID "compare" is reserved: span stored outside any experiment`, "trace_id", sp.TraceID)
+			}
+		}
 		if len(spans) > 0 {
 			if err := sink.Enqueue(spans); err != nil {
 				log.Warn("ingest queue full, rejecting export", "spans", len(spans))

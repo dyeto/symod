@@ -1,5 +1,5 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowDown, ArrowDownRight, ArrowLeft, ArrowUp, ArrowLeftRight, ArrowUpRight, ChevronRight, FlaskConical, Loader2 } from "lucide-react";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertCircle, ArrowDown, ArrowDownRight, ArrowLeft, ArrowUp, ArrowLeftRight, ArrowUpRight, ChevronDown, ChevronRight, FlaskConical, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { CostText, StatusCell } from "@/components/bits";
@@ -9,12 +9,16 @@ import { sdkRegister, SDK_INSTALL } from "@/lib/sdk";
 import { TopBar } from "@/components/Layout";
 import { ScoreChips } from "@/components/ScoreChips";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { Menu } from "@/components/ui/menu";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
   ApiError,
   compareExperiments,
+  deleteExperiment,
   getExperiment,
+  listExperimentNames,
   listExperiments,
   type ExperimentDetail,
   type ExperimentItem,
@@ -24,7 +28,7 @@ import {
   type ScoreDirection,
   type TraceSummary,
 } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
+import { useAuth, useRole } from "@/lib/auth";
 import { better, experimentPath, experimentTraces, scoreNames, scoreNumber, summaryText } from "@/lib/experiments";
 import { useLiveInterval } from "@/lib/prefs";
 import { formatNumber, formatValue } from "@/lib/scores";
@@ -43,27 +47,44 @@ function useNow() {
 
 // ---------------------------------------------------------------- the list
 
+const ALL_NAMES = "__all__";
+
 export function ExperimentsPage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const service = params.get("service") ?? "";
+  const live = useLiveInterval(10_000);
+  const { data: names } = useQuery({
+    queryKey: ["experiment-names", service],
+    queryFn: () => listExperimentNames(service || undefined),
+    refetchInterval: live,
+  });
+  // A name that is not in this project (after a project change) is dropped.
+  const urlName = params.get("name") ?? "";
+  const name = urlName && names && !names.some((n) => n.name === urlName) ? "" : urlName;
+  const setName = (v: string) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set("name", v);
+    else next.delete("name");
+    setParams(next, { replace: true });
+  };
   const query = useInfiniteQuery({
-    queryKey: ["experiments", service],
-    queryFn: ({ pageParam }) => listExperiments({ service, cursor: pageParam }),
+    queryKey: ["experiments", service, name],
+    queryFn: ({ pageParam }) => listExperiments({ service, name, cursor: pageParam }),
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor || undefined,
-    refetchInterval: useLiveInterval(10_000),
+    refetchInterval: live,
   });
   const exps = useMemo(() => query.data?.pages.flatMap((p) => p.experiments) ?? [], [query.data]);
   const now = useNow();
 
-  // Two ticked experiments are compared; a third tick replaces the first.
+  // Two ticked runs are compared; a third tick replaces the first.
   const [selected, setSelected] = useState<string[]>([]);
-  const toggle = (name: string) => setSelected((s) => (s.includes(name) ? s.filter((n) => n !== name) : [...s, name].slice(-2)));
+  const toggle = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((n) => n !== id) : [...s, id].slice(-2)));
   const compare = () => {
     // The older one is the baseline (A).
-    const [a, b] = selected.map((n) => exps.find((e) => e.name === n)!).sort((x, y) => x.last_ns - y.last_ns);
-    const q = new URLSearchParams({ a: a.name, b: b.name });
+    const [a, b] = selected.map((id) => exps.find((e) => e.id === id)!).sort((x, y) => x.created_ns - y.created_ns);
+    const q = new URLSearchParams({ a: a.id, b: b.id });
     if (service) q.set("service", service);
     navigate(`/experiments/compare?${q}`);
   };
@@ -79,7 +100,19 @@ export function ExperimentsPage() {
     <>
       <TopBar>
         <h1 className="font-semibold">Experiments</h1>
-        <span className="hidden text-[12px] text-muted lg:inline">Traces grouped by symod.experiment.name, most recent first</span>
+        {names && names.length > 0 && (
+          <Select
+            ariaLabel="Experiment name"
+            value={name || ALL_NAMES}
+            onChange={(v) => setName(v === ALL_NAMES ? "" : v)}
+            className="max-w-64"
+            options={[
+              { value: ALL_NAMES, label: "All experiments" },
+              ...names.map((n) => ({ value: n.name, label: n.name, hint: n.runs.toLocaleString() })),
+            ]}
+          />
+        )}
+        <span className="hidden text-[12px] text-muted xl:inline">One row per run, most recent first</span>
         {exps.length > 0 && (
           <div className="ml-auto flex items-center gap-2">
             <span className="hidden text-[12px] text-muted md:inline">{selected.length < 2 ? "Tick two to compare" : null}</span>
@@ -96,8 +129,8 @@ export function ExperimentsPage() {
       ) : query.isError ? (
         <div className="flex flex-1 items-center justify-center text-[13px] text-danger">Could not load experiments: {query.error.message}</div>
       ) : exps.length === 0 ? (
-        service ? (
-          <div className="p-10 text-center text-[13px] text-muted">No experiments in this project.</div>
+        service || name ? (
+          <div className="p-10 text-center text-[13px] text-muted">{name ? "No runs of this experiment." : "No experiments in this project."}</div>
         ) : (
           <NoExperiments />
         )
@@ -110,7 +143,7 @@ export function ExperimentsPage() {
                 <th className="h-8 px-3 text-left">Experiment</th>
                 {!service && <th className="px-3 text-left">Project</th>}
                 <th className="px-3 text-right">Items</th>
-                <th className="px-3 text-left">Started</th>
+                <th className="px-3 text-left">Run</th>
                 <th className="px-3 text-right">Duration</th>
                 <th className="px-3 text-left">Errors</th>
                 <th className="px-3 text-right">Cost</th>
@@ -128,20 +161,20 @@ export function ExperimentsPage() {
             <tbody>
               {exps.map((e) => (
                 <tr
-                  key={e.name}
-                  onClick={() => navigate(experimentPath(e.name, service))}
-                  className={cn("h-9 cursor-pointer border-b border-border/60 hover:bg-surface-2/60", selected.includes(e.name) && "bg-accent-soft/40")}
+                  key={e.id}
+                  onClick={() => navigate(experimentPath(e.id, service))}
+                  className={cn("h-9 cursor-pointer border-b border-border/60 hover:bg-surface-2/60", selected.includes(e.id) && "bg-accent-soft/40")}
                 >
                   <td className="px-3" onClick={(ev) => ev.stopPropagation()}>
                     <input
                       type="checkbox"
-                      aria-label={`Select ${e.name} to compare`}
-                      checked={selected.includes(e.name)}
-                      onChange={() => toggle(e.name)}
+                      aria-label={`Select ${e.name} (${formatAbsolute(e.created_ns)}) to compare`}
+                      checked={selected.includes(e.id)}
+                      onChange={() => toggle(e.id)}
                       className="size-3.5 cursor-pointer accent-[var(--accent)]"
                     />
                   </td>
-                  <td className="max-w-80 truncate px-3 font-mono text-[12px]" title={e.name}>
+                  <td className="max-w-80 truncate px-3 font-mono text-[12px]" title={e.name === e.id ? e.name : `${e.name} · run ${e.id}`}>
                     <span className="inline-flex min-w-0 items-center gap-2">
                       <FlaskConical className="size-3.5 shrink-0 text-muted" />
                       <span className="truncate">{e.name}</span>
@@ -150,11 +183,11 @@ export function ExperimentsPage() {
                   {!service && <td className="max-w-40 truncate px-3 text-muted">{e.service}</td>}
                   <td className="px-3 text-right tabular">{e.items.toLocaleString()}</td>
                   <td className="px-3">
-                    <Tooltip content={formatAbsolute(e.first_ns)}>
-                      <span className="text-muted tabular">{formatRelative(e.first_ns, now)}</span>
+                    <Tooltip content={formatAbsolute(e.created_ns)}>
+                      <span className="text-muted tabular">{formatRelative(e.created_ns, now)}</span>
                     </Tooltip>
                   </td>
-                  <td className="px-3 text-right tabular">{formatDuration(e.end_ns - e.first_ns)}</td>
+                  <td className="px-3 text-right tabular">{e.traces > 0 ? formatDuration(e.end_ns - e.first_ns) : <span className="text-muted">—</span>}</td>
                   <td className="px-3">
                     <Errors n={e.errors} />
                   </td>
@@ -215,7 +248,7 @@ def correct(output, expected):  # a scorer: its name is the score's
     return output == expected
 
 symod.run_experiment(
-    "prompt-v2",
+    "prompt-v2",  # run it again: a new run under the same name
     data=dataset,
     task=lambda item: agent.invoke(item["input"]),
     scorers=[correct],
@@ -245,11 +278,11 @@ symod.run_experiment(
             A score for the whole experiment (an F1, a pass rate) comes from <code className="font-mono text-foreground">experiment_scorers</code>, which get every
             item's result.
           </li>
-          <li>Run an item again under the same experiment and the latest trace counts; every run counts in cost and errors.</li>
+          <li>Each call is a new run: pick the name above the list and tick two runs to see what changed.</li>
         </ul>
         <p className="mt-3 text-[12px] text-muted">
-          <DocsLink anchor="experiments">Another language</DocsLink>: tag each item's root span with <code className="font-mono">symod.experiment.name</code>{" "}
-          and <code className="font-mono">symod.experiment.item.id</code>.
+          <DocsLink anchor="experiments">Another language</DocsLink>: tag each item's root span with <code className="font-mono">symod.experiment.id</code> (one per
+          run), <code className="font-mono">symod.experiment.name</code> and <code className="font-mono">symod.experiment.item.id</code>.
         </p>
       </div>
     </div>
@@ -273,35 +306,40 @@ function Back({ service }: { service: string | null }) {
 const notFound = (err: unknown) => err instanceof ApiError && err.status === 404;
 
 export function ExperimentPage() {
-  const name = useParams()["*"] ?? "";
+  const id = useParams()["*"] ?? "";
   const [params] = useSearchParams();
   const service = params.get("service");
+  const canDelete = useRole() !== "viewer";
   // The items are sorted, searched and paged on the server.
   const { sort, by } = useSort("item");
   const [q, setQ] = useState("");
   const [limit, setLimit] = useState(ITEM_PAGE);
-  useEffect(() => setLimit(ITEM_PAGE), [sort, q, name]);
+  useEffect(() => setLimit(ITEM_PAGE), [sort, q, id]);
   const { data, error, isFetching } = useQuery({
-    queryKey: ["experiment", name, sort.key, sort.dir, q, limit],
-    queryFn: () => getExperiment(name, { sort: sort.key, desc: sort.dir === "desc", limit, q }),
+    queryKey: ["experiment", id, sort.key, sort.dir, q, limit],
+    queryFn: () => getExperiment(id, { sort: sort.key, desc: sort.dir === "desc", limit, q }),
     refetchInterval: useLiveInterval(10_000),
     placeholderData: keepPreviousData,
     retry: (n, err) => !notFound(err) && n < 2,
   });
+  const e = data?.experiment.id === id ? data.experiment : undefined;
   return (
     <>
       <TopBar>
         <Back service={service} />
-        <span className="min-w-16 truncate font-mono font-semibold" title={name}>
-          {name}
+        <span className="min-w-16 truncate font-mono font-semibold" title={e && e.name !== id ? `${e.name} · run ${id}` : id}>
+          {e?.name ?? id}
         </span>
-        <span className="ml-auto shrink-0 text-[12px]">
-          <TraceLink to={experimentTraces(name)}>All traces</TraceLink>
+        {e && <span className="hidden shrink-0 text-[12px] text-muted md:inline">{formatAbsolute(e.created_ns)}</span>}
+        <span className="ml-auto flex shrink-0 items-center gap-3 text-[12px]">
+          {data && e && data.other_runs.length > 0 && <OtherRuns e={e} runs={data.other_runs} service={service} />}
+          <TraceLink to={experimentTraces(id)}>All traces</TraceLink>
+          {canDelete && e && <DeleteRun e={e} service={service} />}
         </span>
       </TopBar>
       <div className="min-h-0 flex-1 overflow-auto">
         {error ? (
-          <div className="p-6 text-[13px] text-muted">{notFound(error) ? "No trace has this experiment name." : `Could not load the experiment: ${error.message}`}</div>
+          <div className="p-6 text-[13px] text-muted">{notFound(error) ? "No experiment with this ID." : `Could not load the experiment: ${error.message}`}</div>
         ) : !data ? (
           <div className="p-6 text-[13px] text-muted">Loading…</div>
         ) : (
@@ -316,7 +354,7 @@ export function ExperimentPage() {
             {data.experiment.item_scores.length > 0 && <ItemScores scores={data.experiment.item_scores} />}
             <ItemsCard
               d={data}
-              name={name}
+              id={id}
               sort={sort}
               by={by}
               q={q}
@@ -324,13 +362,80 @@ export function ExperimentPage() {
               loading={isFetching}
               onMore={() => setLimit((n) => n + ITEM_PAGE)}
             />
-            {data.unassigned_count > 0 && <Unassigned traces={data.unassigned} count={data.unassigned_count} name={name} />}
+            {data.unassigned_count > 0 && <Unassigned traces={data.unassigned} count={data.unassigned_count} id={id} />}
           </div>
         )}
       </div>
     </>
   );
 }
+
+/** The other runs of the same name: one click compares with this run, the older as A. */
+function OtherRuns({ e, runs, service }: { e: ExperimentSummary; runs: { id: string; created_ns: number }[]; service: string | null }) {
+  const navigate = useNavigate();
+  const compareWith = (r: { id: string; created_ns: number }) => {
+    const [a, b] = r.created_ns <= e.created_ns ? [r.id, e.id] : [e.id, r.id];
+    const q = new URLSearchParams({ a, b });
+    if (service) q.set("service", service);
+    navigate(`/experiments/compare?${q}`);
+  };
+  return (
+    <Menu
+      ariaLabel="Compare with another run"
+      trigger={
+        <button className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-muted hover:bg-surface-2 hover:text-foreground">
+          Other runs
+          <span className="tabular">{runs.length}</span>
+          <ChevronDown className="size-3.5" />
+        </button>
+      }
+      items={runs.map((r) => ({ label: `Compare with ${formatAbsolute(r.created_ns)}`, onSelect: () => compareWith(r) }))}
+    />
+  );
+}
+
+/** Deletes the run with its traces and scores, after a confirmation. */
+function DeleteRun({ e, service }: { e: ExperimentSummary; service: string | null }) {
+  const [open, setOpen] = useState(false);
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const m = useMutation({
+    mutationFn: () => deleteExperiment(e.id),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: ["experiment", e.id] });
+      qc.invalidateQueries({ queryKey: ["experiments"] });
+      qc.invalidateQueries({ queryKey: ["experiment-names"] });
+      navigate(`/experiments${service ? `?service=${encodeURIComponent(service)}` : ""}`);
+    },
+  });
+  return (
+    <>
+      <button onClick={() => setOpen(true)} className="inline-flex h-7 cursor-pointer items-center rounded-md border px-2 text-danger hover:bg-danger-soft">
+        Delete
+      </button>
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        title={`Delete the run of ${e.name}?`}
+        description={`Its ${e.traces.toLocaleString()} ${e.traces === 1 ? "trace" : "traces"} and all their scores are deleted, with the experiment's own scores. This cannot be undone.`}
+      >
+        {m.isError && <p className="mt-2 text-[13px] text-danger">{m.error.message}</p>}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button size="md" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+          <Button size="md" className="border-danger/40 text-danger hover:bg-danger-soft" onClick={() => m.mutate()} disabled={m.isPending}>
+            {m.isPending && <Loader2 className="animate-spin" />}
+            Delete
+          </Button>
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
+/** A metadata value as text: strings as they are, the rest as JSON. */
+const metaText = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 
 function Totals({ e }: { e: ExperimentSummary }) {
   const now = useNow();
@@ -352,13 +457,27 @@ function Totals({ e }: { e: ExperimentSummary }) {
       </Stat>
       <Stat label="p50">{formatDuration(e.p50_ns)}</Stat>
       <Stat label="p95">{formatDuration(e.p95_ns)}</Stat>
-      <Tooltip content={`${formatAbsolute(e.first_ns)} → ${formatAbsolute(e.end_ns)}`}>
-        <span>
-          <Stat label="Started">
-            {formatRelative(e.first_ns, now)} <span className="font-normal text-muted">· took {formatDuration(e.end_ns - e.first_ns)}</span>
-          </Stat>
-        </span>
-      </Tooltip>
+      {e.traces > 0 && (
+        <Tooltip content={`${formatAbsolute(e.first_ns)} → ${formatAbsolute(e.end_ns)}`}>
+          <span>
+            <Stat label="Started">
+              {formatRelative(e.first_ns, now)} <span className="font-normal text-muted">· took {formatDuration(e.end_ns - e.first_ns)}</span>
+            </Stat>
+          </span>
+        </Tooltip>
+      )}
+      {e.metadata && Object.keys(e.metadata).length > 0 && (
+        <Tooltip content={<pre className="max-w-md font-mono text-[11px] whitespace-pre-wrap">{JSON.stringify(e.metadata, null, 2)}</pre>}>
+          <span className="min-w-0 flex-1 basis-64 truncate font-mono text-[12px]">
+            {Object.entries(e.metadata).map(([k, v], i) => (
+              <span key={k}>
+                {i > 0 && <span className="text-muted"> · </span>}
+                <span className="text-muted">{k}:</span> {metaText(v)}
+              </span>
+            ))}
+          </span>
+        </Tooltip>
+      )}
     </div>
   );
 }
@@ -440,7 +559,7 @@ const ITEM_PAGE = 50;
 
 function ItemsCard({
   d,
-  name,
+  id,
   sort,
   by,
   q,
@@ -449,7 +568,7 @@ function ItemsCard({
   onMore,
 }: {
   d: ExperimentDetail;
-  name: string;
+  id: string;
   sort: { key: string; dir: SortDir };
   by: (k: string) => void;
   q: string;
@@ -532,7 +651,7 @@ function ItemsCard({
                   {it.item}
                   {it.runs > 1 && (
                     <Link
-                      to={experimentTraces(name, it.item)}
+                      to={experimentTraces(id, it.item)}
                       onClick={(e) => e.stopPropagation()}
                       className="ml-1.5 rounded bg-surface-2 px-1 text-[11px] text-muted hover:text-foreground"
                       title={`${it.runs} runs; the latest counts. Click for all.`}
@@ -575,7 +694,7 @@ function ItemsCard({
   );
 }
 
-function Unassigned({ traces, count, name }: { traces: TraceSummary[]; count: number; name: string }) {
+function Unassigned({ traces, count, id }: { traces: TraceSummary[]; count: number; id: string }) {
   const navigate = useNavigate();
   const now = useNow();
   return (
@@ -599,7 +718,7 @@ function Unassigned({ traces, count, name }: { traces: TraceSummary[]; count: nu
       </table>
       {count > traces.length && (
         <div className="border-t px-3 py-2 text-[12px]">
-          <TraceLink to={experimentTraces(name)}>All {count} in the trace list</TraceLink>
+          <TraceLink to={experimentTraces(id)}>All {count} in the trace list</TraceLink>
         </div>
       )}
     </Card>
@@ -819,7 +938,7 @@ export function ComparePage() {
         {!a || !b ? (
           <div className="p-6 text-[13px] text-muted">Tick two experiments in the list to compare them.</div>
         ) : error ? (
-          <div className="p-6 text-[13px] text-muted">{notFound(error) ? "One of these experiments has no trace." : `Could not compare: ${error.message}`}</div>
+          <div className="p-6 text-[13px] text-muted">{notFound(error) ? "One of these experiments no longer exists." : `Could not compare: ${error.message}`}</div>
         ) : !data ? (
           <div className="p-6 text-[13px] text-muted">Loading…</div>
         ) : (
@@ -898,7 +1017,7 @@ function Heading({ c, onSwap }: { c: Comparison; onSwap: () => void }) {
       <span className="size-2.5 shrink-0 rounded-sm" style={{ background: color }} aria-hidden />
       <ExperimentName tag={tag} e={e} />
       <span className="shrink-0 text-[12px] text-muted">
-        {formatAbsolute(e.first_ns)} · {e.items.toLocaleString()} items
+        {formatAbsolute(e.created_ns)} · {e.items.toLocaleString()} items
       </span>
     </span>
   );
@@ -1244,7 +1363,7 @@ function MetricTable({ c, rows }: { c: Comparison; rows: MetricRow[] }) {
 
 function ExperimentName({ tag, e }: { tag: string; e: ExperimentSummary }) {
   return (
-    <Link to={experimentPath(e.name)} className="inline-flex min-w-0 items-center hover:text-foreground hover:underline" title={e.name}>
+    <Link to={experimentPath(e.id)} className="inline-flex min-w-0 items-center hover:text-foreground hover:underline" title={e.name === e.id ? e.name : `${e.name} · run ${e.id}`}>
       <span className="mr-1 rounded bg-surface-2 px-1 text-[11px] font-semibold">{tag}</span>
       <span className="inline-block max-w-56 truncate align-bottom font-mono">{e.name}</span>
     </Link>

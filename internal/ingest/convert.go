@@ -77,8 +77,10 @@ func convertSpan(s *tracepb.Span, service string) model.Span {
 	attrs := attrMap(s.GetAttributes())
 	applyOpenInference(&sp, attrs)
 	// Kept in the attributes too, so the span panel shows them.
-	sp.Experiment = experimentField(attrs["symod.experiment.name"])
-	sp.Item = experimentField(attrs["symod.experiment.item.id"])
+	sp.ExperimentID, sp.ExperimentName = experimentRun(attrs)
+	if sp.ExperimentID != "" {
+		sp.Item = experimentField(attrs["symod.experiment.item.id"])
+	}
 	if sp.Cost == nil && sp.TokensIn+sp.TokensOut > 0 {
 		if c, ok := pricing.Cost(sp.Model, pricing.Usage{Input: sp.TokensIn, Output: sp.TokensOut,
 			CacheRead: sp.CacheRead, CacheWrite: sp.CacheWrite}); ok {
@@ -92,8 +94,43 @@ func convertSpan(s *tracepb.Span, service string) model.Span {
 	return sp
 }
 
-// MaxExperimentField is the longest experiment name or item ID kept, in characters.
+// MaxExperimentField is the longest experiment ID, name or item ID kept, in characters.
 const MaxExperimentField = 200
+
+// ReservedExperimentID cannot be an experiment ID: /experiments/compare is
+// the comparison page.
+const ReservedExperimentID = "compare"
+
+// experimentRun reads the experiment ID and name of a span. Without an ID,
+// the name is the ID (one run per name, for plain OpenTelemetry); without a
+// name, the ID is the name. The reserved ID leaves the span out of any run.
+func experimentRun(attrs map[string]any) (id, name string) {
+	id = experimentField(attrs["symod.experiment.id"])
+	name = experimentField(attrs["symod.experiment.name"])
+	if id == "" {
+		id = name
+	}
+	if name == "" {
+		name = id
+	}
+	if id == ReservedExperimentID {
+		return "", ""
+	}
+	return id, name
+}
+
+// RefusedExperiment reports whether a span named an experiment with the
+// reserved ID, so it was stored outside any run.
+func RefusedExperiment(sp model.Span) bool {
+	if sp.ExperimentID != "" {
+		return false
+	}
+	id := experimentField(sp.Payload.Attributes["symod.experiment.id"])
+	if id == "" {
+		id = experimentField(sp.Payload.Attributes["symod.experiment.name"])
+	}
+	return id == ReservedExperimentID
+}
 
 // experimentField reads an experiment name or item ID: a string or a number,
 // trimmed and cut to MaxExperimentField characters.

@@ -518,6 +518,9 @@ func TestScoresAuth(t *testing.T) {
 	e.want(http.DefaultClient, req{"POST", "/v1/scores", score, nil}, 401)
 	e.want(http.DefaultClient, req{"POST", "/v1/scores", score, map[string]string{"Authorization": "Bearer " + key}}, 200)
 	e.want(http.DefaultClient, req{"DELETE", "/v1/scores", score, nil}, 401)
+	run := map[string]any{"name": "eval"}
+	e.want(http.DefaultClient, req{"PUT", "/v1/experiments/r1", run, nil}, 401)
+	e.want(http.DefaultClient, req{"PUT", "/v1/experiments/r1", run, map[string]string{"Authorization": "Bearer " + key}}, 200)
 	// A key does not open the score pages; a login does.
 	e.want(http.DefaultClient, req{"GET", "/api/scores", nil, map[string]string{"Authorization": "Bearer " + key}}, 401)
 	e.want(c, req{"GET", "/api/scores", nil, nil}, 200)

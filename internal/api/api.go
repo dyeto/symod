@@ -31,12 +31,15 @@ func Register(mux *http.ServeMux, s *store.Store, log *slog.Logger) {
 	mux.HandleFunc("GET /api/scores/{name}", h.getScore)
 	mux.HandleFunc("PUT /api/scores/{name}/direction", h.setDirection)
 	mux.HandleFunc("GET /api/experiments", h.listExperiments)
-	// More specific than {name...}, so an experiment named "compare" cannot be opened by URL.
+	mux.HandleFunc("GET /api/experiment-names", h.experimentNames)
+	// More specific than {id...}; "compare" is refused as an experiment ID.
 	mux.HandleFunc("GET /api/experiments/compare", h.compareExperiments)
-	mux.HandleFunc("GET /api/experiments/{name...}", h.getExperiment)
+	mux.HandleFunc("GET /api/experiments/{id...}", h.getExperiment)
+	mux.HandleFunc("DELETE /api/experiments/{id...}", h.deleteExperiment)
 	// Sent by the user's code with an API key, like /v1/traces (see internal/auth).
 	mux.HandleFunc("POST /v1/scores", h.putScores)
 	mux.HandleFunc("DELETE /v1/scores", h.deleteScore)
+	mux.HandleFunc("PUT /v1/experiments/{id...}", h.putExperiment)
 }
 
 // statRanges are the dashboard windows and the width of one bar in each.
@@ -106,16 +109,16 @@ func (h *handlers) listTraces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	traces, next, err := h.store.ListTraces(r.Context(), store.ListFilter{
-		Service:    q.Get("service"),
-		Status:     q.Get("status"),
-		Tool:       q.Get("tool"),
-		ToolFailed: q.Get("tool_failed") == "1",
-		Score:      score,
-		Experiment: q.Get("experiment"),
-		Item:       q.Get("item"),
-		Query:      q.Get("q"),
-		Limit:      limit,
-		Cursor:     q.Get("cursor"),
+		Service:      q.Get("service"),
+		Status:       q.Get("status"),
+		Tool:         q.Get("tool"),
+		ToolFailed:   q.Get("tool_failed") == "1",
+		Score:        score,
+		ExperimentID: q.Get("experiment_id"),
+		Item:         q.Get("item"),
+		Query:        q.Get("q"),
+		Limit:        limit,
+		Cursor:       q.Get("cursor"),
 	})
 	if errors.Is(err, store.ErrBadCursor) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})

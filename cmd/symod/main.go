@@ -53,6 +53,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	dbPath := env("SYMOD_DB", "./symod.db")
+	retention, err := parseRetention(os.Getenv("SYMOD_RETENTION"))
+	if err != nil {
+		return err
+	}
 	if path := os.Getenv("SYMOD_PRICES"); path != "" {
 		n, err := pricing.LoadFile(path)
 		if err != nil {
@@ -93,6 +97,10 @@ func run(log *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if retention > 0 {
+		log.Info("retention is on: traces outside experiments are deleted after " + retention.String())
+		go prune(ctx, st, retention, log)
+	}
 	errc := make(chan error, 1)
 	go func() {
 		log.Info("symod listening", "url", "http://localhost:"+port, "db", dbPath)
@@ -114,6 +122,56 @@ func run(log *slog.Logger) error {
 	err = srv.Shutdown(shutdownCtx)
 	writer.Close() // after the server stops, so no Enqueue runs after Close
 	return err
+}
+
+// parseRetention reads SYMOD_RETENTION: days ("30d") or a Go duration
+// ("720h"), at least an hour. "" turns retention off (0).
+func parseRetention(v string) (time.Duration, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, nil
+	}
+	var d time.Duration
+	if days, ok := strings.CutSuffix(v, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil {
+			return 0, fmt.Errorf("invalid SYMOD_RETENTION %q: use days (30d) or hours (720h)", v)
+		}
+		d = time.Duration(n) * 24 * time.Hour
+	} else {
+		var err error
+		if d, err = time.ParseDuration(v); err != nil {
+			return 0, fmt.Errorf("invalid SYMOD_RETENTION %q: use days (30d) or hours (720h)", v)
+		}
+	}
+	if d < time.Hour {
+		return 0, fmt.Errorf("SYMOD_RETENTION %q is shorter than 1 hour", v)
+	}
+	return d, nil
+}
+
+// pruneEvery is how often retention runs, after a first run at startup.
+const pruneEvery = time.Hour
+
+// prune deletes the traces older than retention, outside experiments, now
+// and then every pruneEvery, until ctx is done.
+func prune(ctx context.Context, st *store.Store, retention time.Duration, log *slog.Logger) {
+	t := time.NewTicker(pruneEvery)
+	defer t.Stop()
+	for {
+		res, err := st.DeleteOldTraces(ctx, time.Now().Add(-retention).UnixNano())
+		switch {
+		case err != nil && ctx.Err() == nil:
+			log.Error("retention", "err", err)
+		case res.Traces > 0:
+			log.Info("retention deleted old traces", "traces", res.Traces, "session_scores", res.SessionScores)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // isLoopback reports whether host only accepts local connections.

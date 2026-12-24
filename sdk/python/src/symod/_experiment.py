@@ -9,6 +9,7 @@ import json
 import logging
 import math
 import time
+import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -22,10 +23,11 @@ from opentelemetry.context import Context
 from opentelemetry.trace import Status, StatusCode
 
 from ._register import config
-from ._scores import score_body, send_scores
+from ._scores import put_experiment, score_body, send_scores
 
 log = logging.getLogger("symod")
 
+ATTR_ID = "symod.experiment.id"
 ATTR_NAME = "symod.experiment.name"
 ATTR_ITEM = "symod.experiment.item.id"
 
@@ -68,6 +70,8 @@ class ExperimentResult:
     """What run_experiment() returns."""
 
     name: str
+    #: The run's ID: each run_experiment() call is a new run.
+    id: str
     items: list[ItemResult]
     #: The experiment's own scores (from experiment scorers), by name.
     scores: dict[str, dict[str, Any]]
@@ -139,8 +143,12 @@ def run_experiment(
     keep it the same from one experiment to the next, the comparison matches
     items by ID.
 
-    Each item gets its own trace, whose root span carries the experiment name
-    and the item ID; the task runs inside it, so instrumented calls nest
+    Each call is a new run with its own ID, under ``name``: running the same
+    name again keeps both runs, to compare them. ``metadata`` (a dict: the
+    model, the prompt version...) is stored once with the run.
+
+    Each item gets its own trace, whose root span carries the run's ID and
+    name and the item ID; the task runs inside it, so instrumented calls nest
     under it. ``task`` gets the item dict. Then each scorer runs (not traced)
     and its scores go on the item's trace; an item whose task raised is not
     scored. A raising task or scorer marks the item's span as an error, and
@@ -175,6 +183,8 @@ async def arun_experiment(
         raise ValueError("the experiment name must have 1 to 200 characters")
     if max_concurrency < 1:
         raise ValueError("max_concurrency must be at least 1")
+    if metadata is not None and not isinstance(metadata, dict):
+        raise ValueError("metadata must be a dict")
     cfg = config()
     tracer = cfg.provider.get_tracer("symod")
     items = [_as_item(d) for d in data]
@@ -185,11 +195,23 @@ async def arun_experiment(
     scorers = [(_scorer_name(s), s) for s in scorers]
     experiment_scorers = [(_scorer_name(s), s) for s in experiment_scorers]
 
+    run_id = uuid.uuid4().hex
+    run: dict[str, Any] = {"name": name}
+    service = cfg.provider.resource.attributes.get("service.name")
+    if isinstance(service, str) and service:
+        run["service"] = service
+    if metadata:
+        run["metadata"] = metadata
+    try:  # the spans create the run anyway, without its metadata
+        await asyncio.to_thread(put_experiment, run_id, run)
+    except Exception as e:
+        log.warning("symod: experiment %s not announced: %s", name, e)
+
     sem = asyncio.Semaphore(max_concurrency)
 
     async def one(item_id: str, item: dict[str, Any]) -> ItemResult:
         async with sem:
-            return await _run_item(tracer, name, item_id, item, task, scorers, metadata)
+            return await _run_item(tracer, run_id, name, item_id, item, task, scorers)
 
     results = list(await asyncio.gather(*(one(i, it) for i, it in zip(ids, items))))
 
@@ -206,7 +228,7 @@ async def arun_experiment(
     send_error = None
     bodies = [
         score_body(n, trace_id=r.trace_id, **s) for r in results if r.trace_id for n, s in r.scores.items()
-    ] + [score_body(n, experiment=name, **s) for n, s in exp_scores.items()]
+    ] + [score_body(n, experiment_id=run_id, **s) for n, s in exp_scores.items()]
     if bodies:
         try:
             await asyncio.to_thread(send_scores, bodies)
@@ -214,18 +236,22 @@ async def arun_experiment(
             send_error = str(e)
             log.error("symod: scores of %s not sent: %s", name, e)
     await asyncio.to_thread(cfg.provider.force_flush)
-    url = f"{cfg.base_url}/experiments/{quote(name, safe='/')}"
-    return ExperimentResult(name=name, items=results, scores=exp_scores, url=url, send_error=send_error)
+    try:  # after the flush, so the run ends once its spans are sent
+        await asyncio.to_thread(put_experiment, run_id, {"name": name, "ended": True})
+    except Exception as e:
+        log.warning("symod: experiment %s not marked ended: %s", name, e)
+    url = f"{cfg.base_url}/experiments/{quote(run_id, safe='')}"
+    return ExperimentResult(name=name, id=run_id, items=results, scores=exp_scores, url=url, send_error=send_error)
 
 
 async def _run_item(
     tracer: trace.Tracer,
+    run_id: str,
     experiment: str,
     item_id: str,
     item: dict[str, Any],
     task: Callable[..., Any],
     scorers: list[tuple[str, Scorer]],
-    metadata: dict[str, Any] | None,
 ) -> ItemResult:
     res = ItemResult(id=item_id, item=item)
     # A new trace per item, even when called inside another span.
@@ -233,11 +259,11 @@ async def _run_item(
         f"{experiment} · {item_id}",
         context=Context(),
         attributes={
+            ATTR_ID: run_id,
             ATTR_NAME: experiment,
             ATTR_ITEM: item_id,
             "openinference.span.kind": "CHAIN",
             **_value_attrs("input", item.get("input")),
-            **({"metadata": json.dumps(metadata, default=str)} if metadata else {}),
         },
     )
     res.trace_id = format(span.get_span_context().trace_id, "032x")

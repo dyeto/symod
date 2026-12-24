@@ -59,17 +59,18 @@ func TestExperimentIngest(t *testing.T) {
 
 	var tr struct{ Trace store.TraceSummary }
 	e.get(t, "/api/traces/"+tid(1), 200, &tr)
-	if tr.Trace.Experiment != strings.Repeat("é", 200) || tr.Trace.Item != "42" {
-		t.Errorf("cut experiment: %d chars, item %q", len([]rune(tr.Trace.Experiment)), tr.Trace.Item)
+	// Without symod.experiment.id, the name is the ID.
+	if tr.Trace.ExperimentID != strings.Repeat("é", 200) || tr.Trace.ExperimentName != tr.Trace.ExperimentID || tr.Trace.Item != "42" {
+		t.Errorf("cut experiment: %d chars, item %q", len([]rune(tr.Trace.ExperimentID)), tr.Trace.Item)
 	}
 	e.get(t, "/api/traces/"+tid(2), 200, &tr)
-	if tr.Trace.Experiment != "exp-inner" || tr.Trace.Item != "i1" {
-		t.Errorf("inner span: %q %q", tr.Trace.Experiment, tr.Trace.Item)
+	if tr.Trace.ExperimentID != "exp-inner" || tr.Trace.Item != "i1" {
+		t.Errorf("inner span: %q %q", tr.Trace.ExperimentID, tr.Trace.Item)
 	}
 	tr.Trace = store.TraceSummary{} // omitted fields keep their old value when decoding
 	e.get(t, "/api/traces/"+tid(3), 200, &tr)
-	if tr.Trace.Experiment != "" || tr.Trace.Item != "" {
-		t.Errorf("no attributes: %q %q", tr.Trace.Experiment, tr.Trace.Item)
+	if tr.Trace.ExperimentID != "" || tr.Trace.Item != "" {
+		t.Errorf("no attributes: %q %q", tr.Trace.ExperimentID, tr.Trace.Item)
 	}
 }
 
@@ -102,7 +103,7 @@ func TestExperiments(t *testing.T) {
 		{"trace_id":"`+tid(11)+`","name":"latency_ok","value":true},
 		{"trace_id":"`+tid(12)+`","name":"latency_ok","value":false},
 		{"trace_id":"`+tid(3)+`","span_id":"00000000000000a2","name":"span_only","value":1},
-		{"experiment":"exp/a","name":"f1","value":0.8,"explanation":"from code"}]}`)
+		{"experiment_id":"exp/a","name":"f1","value":0.8,"explanation":"from code"}]}`)
 
 	var list struct {
 		Experiments []store.ExperimentSummary
@@ -162,11 +163,11 @@ func TestExperiments(t *testing.T) {
 
 	// The trace list by experiment and item.
 	var traces struct{ Traces []store.TraceSummary }
-	e.get(t, "/api/traces?experiment="+url.QueryEscape("exp/a"), 200, &traces)
+	e.get(t, "/api/traces?experiment_id="+url.QueryEscape("exp/a"), 200, &traces)
 	if len(traces.Traces) != 5 {
 		t.Errorf("experiment filter: %d", len(traces.Traces))
 	}
-	e.get(t, "/api/traces?experiment="+url.QueryEscape("exp/a")+"&item=q1", 200, &traces)
+	e.get(t, "/api/traces?experiment_id="+url.QueryEscape("exp/a")+"&item=q1", 200, &traces)
 	if len(traces.Traces) != 2 {
 		t.Errorf("item filter: %d", len(traces.Traces))
 	}

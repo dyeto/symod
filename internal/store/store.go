@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS spans (
 	cache_read     INTEGER NOT NULL DEFAULT 0,
 	cache_write    INTEGER NOT NULL DEFAULT 0,
 	cost           REAL,
-	experiment     TEXT NOT NULL DEFAULT '',
+	experiment_id  TEXT NOT NULL DEFAULT '',
 	item           TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (trace_id, span_id)
 ) WITHOUT ROWID;
@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS traces (
 	ingested_at    INTEGER NOT NULL,
 	cost           REAL NOT NULL DEFAULT 0,
 	unpriced       INTEGER NOT NULL DEFAULT 0,
-	experiment     TEXT NOT NULL DEFAULT '',
+	experiment_id  TEXT NOT NULL DEFAULT '',
 	item           TEXT NOT NULL DEFAULT ''
 ) WITHOUT ROWID;
 
@@ -75,41 +75,23 @@ CREATE INDEX IF NOT EXISTS traces_start ON traces (start_ns DESC, trace_id);
 CREATE INDEX IF NOT EXISTS traces_service_start ON traces (service, start_ns DESC);
 CREATE INDEX IF NOT EXISTS traces_session ON traces (session_id, start_ns) WHERE session_id != '';
 CREATE INDEX IF NOT EXISTS spans_tool ON spans (name, status, trace_id) WHERE kind = 'tool';
+CREATE INDEX IF NOT EXISTS traces_experiment ON traces (experiment_id, start_ns) WHERE experiment_id != '';
+-- Retention skips experiment traces: without this index it would scan past
+-- the old ones on every batch.
+CREATE INDEX IF NOT EXISTS traces_retention ON traces (start_ns) WHERE experiment_id = '';
+
+-- One row per experiment run. Its traces point to it by experiment_id.
+CREATE TABLE IF NOT EXISTS experiments (
+	id         TEXT PRIMARY KEY,
+	name       TEXT NOT NULL,
+	service    TEXT NOT NULL DEFAULT '',
+	metadata   TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	ended_at   INTEGER
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS experiments_name ON experiments (name, created_at);
+CREATE INDEX IF NOT EXISTS experiments_created ON experiments (created_at DESC, id);
 `
-
-// migrations add columns that databases created by earlier versions lack.
-// CREATE TABLE above already has them for new databases.
-var migrations = []struct{ table, column, def string }{
-	{"spans", "cache_read", "INTEGER NOT NULL DEFAULT 0"},
-	{"spans", "cache_write", "INTEGER NOT NULL DEFAULT 0"},
-	{"spans", "cost", "REAL"},
-	{"traces", "cost", "REAL NOT NULL DEFAULT 0"},
-	{"traces", "unpriced", "INTEGER NOT NULL DEFAULT 0"},
-	{"spans", "experiment", "TEXT NOT NULL DEFAULT ''"},
-	{"spans", "item", "TEXT NOT NULL DEFAULT ''"},
-	{"traces", "experiment", "TEXT NOT NULL DEFAULT ''"},
-	{"traces", "item", "TEXT NOT NULL DEFAULT ''"},
-}
-
-// indexes on migrated columns, created after the migrations.
-const indexes = `
-CREATE INDEX IF NOT EXISTS traces_experiment ON traces (experiment, start_ns) WHERE experiment != '';
-`
-
-func migrate(db *sql.DB) error {
-	for _, m := range migrations {
-		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, m.table, m.column).Scan(&n); err != nil {
-			return err
-		}
-		if n == 0 {
-			if _, err := db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", m.table, m.column, m.def)); err != nil {
-				return fmt.Errorf("add %s.%s: %w", m.table, m.column, err)
-			}
-		}
-	}
-	return nil
-}
 
 // Store is the SQLite-backed span store.
 type Store struct {
@@ -141,14 +123,6 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
-	if err := migrate(db); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
-	}
-	if _, err := db.Exec(indexes); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("create indexes: %w", err)
-	}
 	return &Store{db: db}, nil
 }
 
@@ -172,7 +146,7 @@ func (s *Store) Insert(ctx context.Context, spans []model.Span, nowNs int64) err
 	spanStmt, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO spans
 		(trace_id, span_id, parent_id, name, kind, service, model, start_ns, end_ns,
 		 status, status_message, tokens_in, tokens_out, session_id, cache_read, cache_write, cost,
-		 experiment, item)
+		 experiment_id, item)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
@@ -183,14 +157,31 @@ func (s *Store) Insert(ctx context.Context, spans []model.Span, nowNs int64) err
 		return err
 	}
 	defer payStmt.Close()
+	// The span that names an experiment creates its run; a run created first
+	// by PUT /v1/experiments gets the span's project if it had none.
+	expStmt, err := tx.PrepareContext(ctx, `INSERT INTO experiments (id, name, service, created_at) VALUES (?,?,?,?)
+		ON CONFLICT (id) DO UPDATE SET service = excluded.service WHERE experiments.service = ''`)
+	if err != nil {
+		return err
+	}
+	defer expStmt.Close()
 
 	traces := map[string]bool{}
 	for _, sp := range spans {
 		if _, err := spanStmt.ExecContext(ctx, sp.TraceID, sp.SpanID, sp.ParentID, sp.Name, sp.Kind,
 			sp.Service, sp.Model, sp.StartNs, sp.EndNs, sp.Status, sp.StatusMessage,
 			sp.TokensIn, sp.TokensOut, sp.SessionID, sp.CacheRead, sp.CacheWrite, sp.Cost,
-			sp.Experiment, sp.Item); err != nil {
+			sp.ExperimentID, sp.Item); err != nil {
 			return fmt.Errorf("insert span: %w", err)
+		}
+		if sp.ExperimentID != "" {
+			name := sp.ExperimentName
+			if name == "" {
+				name = sp.ExperimentID
+			}
+			if _, err := expStmt.ExecContext(ctx, sp.ExperimentID, name, sp.Service, sp.StartNs); err != nil {
+				return fmt.Errorf("insert experiment: %w", err)
+			}
 		}
 		data, err := json.Marshal(sp.Payload)
 		if err != nil {
@@ -225,13 +216,13 @@ const (
 // refreshTrace recomputes a trace summary from its spans. Spans may arrive in
 // any order and in several batches, so the summary is always rebuilt whole.
 // The root is the earliest span without a parent in the trace, or else the
-// earliest span. The session, experiment and item are those of the earliest
+// earliest span. The session, experiment ID and item are those of the earliest
 // span that has one (the root, when it is set as documented).
 func refreshTrace(ctx context.Context, tx *sql.Tx, traceID string, nowNs int64) error {
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO traces (trace_id, name, service, root_kind, start_ns, end_ns, status, span_count,
 			llm_count, tool_count, tokens_in, tokens_out, model, session_id, ingested_at, cost, unpriced,
-			experiment, item)
+			experiment_id, item)
 		SELECT
 			s.trace_id,
 			root.name, root.service, root.kind,
@@ -249,7 +240,7 @@ func refreshTrace(ctx context.Context, tx *sql.Tx, traceID string, nowNs int64) 
 			COALESCE((SELECT ingested_at FROM traces WHERE trace_id = s.trace_id), ?2),
 			COALESCE(SUM(CASE WHEN `+dupUsage+` THEN 0 ELSE s.cost END), 0),
 			SUM(s.tokens_in + s.tokens_out > 0 AND s.cost IS NULL AND NOT `+dupUsage+`),
-			COALESCE((SELECT experiment FROM spans WHERE trace_id = s.trace_id AND experiment != ''
+			COALESCE((SELECT experiment_id FROM spans WHERE trace_id = s.trace_id AND experiment_id != ''
 			          ORDER BY start_ns LIMIT 1), ''),
 			COALESCE((SELECT item FROM spans WHERE trace_id = s.trace_id AND item != ''
 			          ORDER BY start_ns LIMIT 1), '')
@@ -269,7 +260,7 @@ func refreshTrace(ctx context.Context, tx *sql.Tx, traceID string, nowNs int64) 
 			tokens_in = excluded.tokens_in, tokens_out = excluded.tokens_out,
 			model = excluded.model, session_id = excluded.session_id,
 			cost = excluded.cost, unpriced = excluded.unpriced,
-			experiment = excluded.experiment, item = excluded.item`,
+			experiment_id = excluded.experiment_id, item = excluded.item`,
 		traceID, nowNs)
 	return err
 }
@@ -295,20 +286,22 @@ type TraceSummary struct {
 	SessionID string  `json:"session_id"`
 	Cost      float64 `json:"cost"`
 	// Unpriced counts spans with tokens but no known price.
-	Unpriced   int    `json:"unpriced"`
-	Experiment string `json:"experiment,omitempty"`
-	Item       string `json:"item,omitempty"`
+	Unpriced     int    `json:"unpriced"`
+	ExperimentID string `json:"experiment_id,omitempty"`
+	// ExperimentName is filled by ListTraces and GetTrace only.
+	ExperimentName string `json:"experiment_name,omitempty"`
+	Item           string `json:"item,omitempty"`
 }
 
 // traceCols are the columns scanned by scanTrace.
 const traceCols = `trace_id, name, service, root_kind, start_ns, end_ns, status, span_count,
-	llm_count, tool_count, tokens_in, tokens_out, model, session_id, cost, unpriced, experiment, item`
+	llm_count, tool_count, tokens_in, tokens_out, model, session_id, cost, unpriced, experiment_id, item`
 
 // scanTrace scans traceCols, after the columns given in lead.
 func scanTrace(sc interface{ Scan(...any) error }, t *TraceSummary, lead ...any) error {
 	return sc.Scan(append(lead, &t.TraceID, &t.Name, &t.Service, &t.RootKind, &t.StartNs, &t.EndNs,
 		&t.Status, &t.SpanCount, &t.LLMCount, &t.ToolCount, &t.TokensIn, &t.TokensOut,
-		&t.Model, &t.SessionID, &t.Cost, &t.Unpriced, &t.Experiment, &t.Item)...)
+		&t.Model, &t.SessionID, &t.Cost, &t.Unpriced, &t.ExperimentID, &t.Item)...)
 }
 
 // ListFilter selects traces for the list.
@@ -320,9 +313,9 @@ type ListFilter struct {
 	ToolFailed bool
 	// Score keeps the traces with a score that meets it.
 	Score *ScoreFilter
-	// Experiment keeps the traces of an experiment; with Item, of one item.
-	Experiment string
-	Item       string
+	// ExperimentID keeps the traces of an experiment run; with Item, of one item.
+	ExperimentID string
+	Item         string
 	// Query keeps the traces whose name, session or model contains it (case
 	// ignored), or whose ID starts with it.
 	Query string
@@ -358,9 +351,9 @@ func (s *Store) ListTraces(ctx context.Context, f ListFilter) ([]TraceSummary, s
 		where = append(where, w)
 		args = append(args, a...)
 	}
-	if f.Experiment != "" {
-		where = append(where, "experiment = ?")
-		args = append(args, f.Experiment)
+	if f.ExperimentID != "" {
+		where = append(where, "experiment_id = ?")
+		args = append(args, f.ExperimentID)
 		if f.Item != "" {
 			where = append(where, "item = ?")
 			args = append(args, f.Item)
@@ -409,7 +402,50 @@ func (s *Store) ListTraces(ctx context.Context, f ListFilter) ([]TraceSummary, s
 		last := out[len(out)-1]
 		next = fmt.Sprintf("%d:%s", last.StartNs, last.TraceID)
 	}
+	ptrs := make([]*TraceSummary, len(out))
+	for i := range out {
+		ptrs[i] = &out[i]
+	}
+	if err := s.fillExperimentNames(ctx, ptrs); err != nil {
+		return nil, "", err
+	}
 	return out, next, nil
+}
+
+// fillExperimentNames sets the experiment name of traces in a run.
+func (s *Store) fillExperimentNames(ctx context.Context, traces []*TraceSummary) error {
+	var ids []string
+	seen := map[string]bool{}
+	for _, t := range traces {
+		if t.ExperimentID != "" && !seen[t.ExperimentID] {
+			seen[t.ExperimentID] = true
+			ids = append(ids, t.ExperimentID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	in, args := inList(ids)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name FROM experiments WHERE id IN `+in, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	names := map[string]string{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		names[id] = name
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, t := range traces {
+		t.ExperimentName = names[t.ExperimentID]
+	}
+	return nil
 }
 
 // escapeLike escapes the LIKE wildcards of s, for ESCAPE '\'.
@@ -425,9 +461,12 @@ func (s *Store) GetTrace(ctx context.Context, traceID string) (*TraceSummary, []
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := s.fillExperimentNames(ctx, []*TraceSummary{&t}); err != nil {
+		return nil, nil, err
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT s.trace_id, s.span_id, s.parent_id, s.name, s.kind,
 		s.service, s.model, s.start_ns, s.end_ns, s.status, s.status_message, s.tokens_in,
-		s.tokens_out, s.session_id, s.cache_read, s.cache_write, s.cost, s.experiment, s.item, COALESCE(p.data, '{}')
+		s.tokens_out, s.session_id, s.cache_read, s.cache_write, s.cost, s.experiment_id, s.item, COALESCE(p.data, '{}')
 		FROM spans s LEFT JOIN payloads p ON p.trace_id = s.trace_id AND p.span_id = s.span_id
 		WHERE s.trace_id = ? ORDER BY s.start_ns, s.span_id`, traceID)
 	if err != nil {
@@ -440,7 +479,7 @@ func (s *Store) GetTrace(ctx context.Context, traceID string) (*TraceSummary, []
 		var data string
 		if err := rows.Scan(&sp.TraceID, &sp.SpanID, &sp.ParentID, &sp.Name, &sp.Kind, &sp.Service,
 			&sp.Model, &sp.StartNs, &sp.EndNs, &sp.Status, &sp.StatusMessage, &sp.TokensIn,
-			&sp.TokensOut, &sp.SessionID, &sp.CacheRead, &sp.CacheWrite, &sp.Cost, &sp.Experiment, &sp.Item, &data); err != nil {
+			&sp.TokensOut, &sp.SessionID, &sp.CacheRead, &sp.CacheWrite, &sp.Cost, &sp.ExperimentID, &sp.Item, &data); err != nil {
 			return nil, nil, err
 		}
 		if err := json.Unmarshal([]byte(data), &sp.Payload); err != nil {
