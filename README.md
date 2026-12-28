@@ -12,7 +12,7 @@ symod receives OpenTelemetry traces (OTLP/HTTP) and shows every LLM call, tool c
 | --- | --- | --- |
 | [![Dashboard: cost, tokens, errors and latency, by model, project and tool](docs/images/dashboard.png)](docs/images/dashboard.png) | [![A LangGraph trace: the timeline of its steps and the messages of an LLM call](docs/images/trace.png)](docs/images/trace.png) | [![The same trace as a graph of the agent's steps](docs/images/trace-graph.png)](docs/images/trace-graph.png) |
 
-> **Status:** MVP. Works locally; APIs and storage may still change.
+> **Status:** early (v0.4). The database and APIs may change between versions until 1.0; upgrading may then need a fresh database.
 
 ## Quick start
 
