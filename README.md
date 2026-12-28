@@ -6,59 +6,44 @@ Lightweight, self-hosted tracing for LLM apps and agents. One binary, one SQLite
 
 symod receives OpenTelemetry traces (OTLP/HTTP) and shows every LLM call, tool call and retrieval as a timeline built for agent loops, and as a graph of the agent's steps with their time, cost and errors.
 
-![A trace: the agent loop, the timeline of its steps, and the output of an LLM call](docs/images/trace.png)
+![Demo: the dashboard, a LangGraph trace and its graph, then two experiment runs compared](docs/gifs/demo.gif)
 
-| Dashboard | Traces | Sessions |
+| Dashboard | Trace | Agent graph |
 | --- | --- | --- |
-| [![Dashboard: cost, tokens, errors and latency](docs/images/dashboard.png)](docs/images/dashboard.png) | [![List of traces](docs/images/traces.png)](docs/images/traces.png) | [![A session, shown as a conversation](docs/images/sessions.png)](docs/images/sessions.png) |
+| [![Dashboard: cost, tokens, errors and latency, by model, project and tool](docs/images/dashboard.png)](docs/images/dashboard.png) | [![A LangGraph trace: the timeline of its steps and the messages of an LLM call](docs/images/trace.png)](docs/images/trace.png) | [![The same trace as a graph of the agent's steps](docs/images/trace-graph.png)](docs/images/trace-graph.png) |
 
-> **Status:** MVP. Works locally; APIs and storage may still change.
+> **Status:** early (v0.4). The database and APIs may change between versions until 1.0; upgrading may then need a fresh database.
 
 ## Quick start
 
-Requirements: Go 1.23+ and Node 20.19+.
+1. Start symod:
 
-```sh
-make build        # builds bin/symod with the UI embedded
-./bin/symod       # http://localhost:8338
-```
+   ```sh
+   docker run -d -p 127.0.0.1:8338:8338 -v symod-data:/data ghcr.io/dyeto/symod:latest
+   ```
 
-In another terminal, send some example traces:
+2. Send traces from your app:
 
-```sh
-make seed
-```
+   ```sh
+   pip install "symod[langchain]"   # or symod[openai], symod[anthropic]
+   ```
 
-Then open <http://localhost:8338>.
+   ```python
+   import symod
+   symod.register(project="my-agent")
+   # ...then run your LangChain or LangGraph code as usual.
+   ```
 
-### With Docker
+3. Open <http://localhost:8338>.
 
-```sh
-make docker       # builds symod:dev
-make docker-run   # http://localhost:8338, data kept in the symod-data volume
-```
-
-Or use the image CI publishes on every push to `main` (linux/amd64 and arm64):
-
-```sh
-docker run --rm -p 8338:8338 -v symod-data:/data -e SYMOD_ENABLE_AUTH=true ghcr.io/dyeto/symod:latest
-```
-
-With `SYMOD_ENABLE_AUTH=true`, open the setup link from the log to create the admin account (see [Security](#security)). Leave it out only on a machine nobody else can reach.
+`127.0.0.1` keeps symod reachable from your machine only. To share it with a team, turn on logins: see [Security](#security). The image is built for linux/amd64 and arm64; to build symod from source, see [Development](#development).
 
 ## Send traces from your app
 
-With the [Python SDK](sdk/python):
-
-```sh
-pip install "symod[langchain]"   # or symod[openai], symod[anthropic]
-```
+With the [Python SDK](sdk/python), as in the quick start. On another host or with logins on:
 
 ```python
-import symod
-
-symod.register(base_url="http://localhost:8338", project="my-agent")  # api_key="smd_..." when auth is on
-# ...then run your LangChain code as usual.
+symod.register(base_url="https://symod.example.com", project="my-agent", api_key="smd_...")
 ```
 
 ### Without the SDK
@@ -99,6 +84,8 @@ agent.invoke({"messages": [...]}, config={"metadata": {"session_id": conversatio
 ```
 
 With OpenInference in any framework, wrap the call in `with using_session(conversation_id):` (from `openinference.instrumentation`). With plain OpenTelemetry, set the `session.id` attribute on the root span.
+
+![A session shown as a conversation: each turn's question, tool calls, answer, tokens and cost](docs/images/session.png)
 
 ### Scores
 
@@ -173,6 +160,8 @@ for item in dataset:
 - Run an item again in the same run and its latest trace counts; every trace counts in cost and errors.
 - The Experiments page lists the runs, newest first, with a name filter. Tick two to compare: totals side by side, then each item `A → B`, green when better and red when worse by the score's direction (set on the Scores page). A member or admin can delete a run, with its traces and scores.
 
+![Two experiment runs compared: items better or worse by score, experiment and item scores, cost and latency](docs/images/compare.png)
+
 ## Configuration
 
 Environment variables only:
@@ -221,6 +210,8 @@ Authentication is **off by default**, so local use needs no login. Without it, a
 
 Set `SYMOD_ENABLE_AUTH=true`. Then:
 
+![Settings: users with their roles](docs/images/users.png)
+
 - The UI and the API need a login. Sessions last `SYMOD_SESSION_DAYS` days (default 7) from login, then you log in again.
 - Apps need an **API key** to send traces.
 
@@ -262,7 +253,11 @@ symod sends no telemetry and makes no outbound connections.
 
 ## Development
 
+Requirements: Go 1.23+ and Node 20.19+.
+
 ```sh
+make build   # bin/symod with the UI embedded; run ./bin/symod, then open http://localhost:8338
+make docker  # the image, as symod:dev; make docker-run starts it with the symod-data volume
 make dev     # Go server on :8338 + Vite dev server with live reload on :5173
 make test    # Go tests + UI type check
 make seed    # send fixtures (testdata/otlp) to a running symod
