@@ -2,7 +2,7 @@
 
 # Symod
 
-Lightweight, self-hosted tracing for LLM apps and agents. One binary, one SQLite file.
+Symod ("see-mod", as in *see model*): lightweight, self-hosted tracing for LLM apps and agents. One binary, one SQLite file.
 
 symod receives OpenTelemetry traces (OTLP/HTTP) and shows every LLM call, tool call and retrieval as a timeline built for agent loops, and as a graph of the agent's steps with their time, cost and errors.
 
